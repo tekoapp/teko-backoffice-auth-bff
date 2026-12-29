@@ -412,7 +412,7 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
         .send({ identifier: 'ana', password: GOOD, returnTo: 'https://evil.test' })
         .expect(400);
       await new Promise((r) => setTimeout(r));
-      expect(h.repo.events.filter((e) => e.type === 'LOGIN_FAILED').length).toBe(4);
+      expect(h.repo.events.filter((e) => e.type === 'LOGIN_FAILED')).toHaveLength(4);
     });
 
     it('forgot/reset: 202 siempre, token de un solo uso y login con la nueva clave', async () => {

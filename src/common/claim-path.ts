@@ -1,4 +1,4 @@
-const TOKEN = /\[\s*'([^']+)'\s*\]|\[\s*"([^"]+)"\s*\]|\[\s*(\*|\d+)\s*\]|([^.[\]]+)/g;
+const TOKEN = /\[\s*(?:'([^']+)'|"([^"]+)"|(\*|\d+))\s*\]|([^.[\]]+)/g;
 
 type Segment = { kind: 'key'; key: string } | { kind: 'wild' } | { kind: 'index'; index: number };
 

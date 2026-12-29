@@ -1,6 +1,8 @@
 import { isPermission } from '@konnectere/contracts';
 import { z } from 'zod';
 
+const NO_CHANGES = 'sin cambios';
+
 export const permissionName = z
   .string()
   .max(128)
@@ -53,7 +55,7 @@ export const updateUserBody = z
       .optional(),
     displayName: optionalText(128).nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'sin cambios');
+  .refine((v) => Object.keys(v).length > 0, NO_CHANGES);
 
 export const forceResetBody = z.object({
   revokeSessions: z.boolean().default(true),
@@ -76,7 +78,7 @@ export const updateRoleBody = z
     name: createRoleBody.shape.name.optional(),
     description: optionalText(256).nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'sin cambios');
+  .refine((v) => Object.keys(v).length > 0, NO_CHANGES);
 
 export const setRolePermissionsBody = z.object({ permissionIds: z.array(z.uuid()).max(500) });
 
@@ -90,7 +92,7 @@ export const updatePermissionBody = z
     name: permissionName.optional(),
     description: optionalText(256).nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'sin cambios');
+  .refine((v) => Object.keys(v).length > 0, NO_CHANGES);
 
 export const loginEventsQuery = z.object({
   subject: z.string().max(128).optional(),

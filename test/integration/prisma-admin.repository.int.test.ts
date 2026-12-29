@@ -38,7 +38,7 @@ describe.skipIf(!url)('PrismaAdminRepository (Postgres real)', () => {
     const found = await repo.listUsers({ q: `NOMBRE ${tag}`, limit: 10 });
     expect(found.map((u) => u.id)).toEqual([user.id]);
     await repo.setUserStatus(user.id, 'DISABLED');
-    expect((await repo.listUsers({ q: tag, status: 'ACTIVE', limit: 5 })).length).toBe(0);
+    expect(await repo.listUsers({ q: tag, status: 'ACTIVE', limit: 5 })).toHaveLength(0);
     await repo.removeUserRole(user.id, role.id);
     await expect(repo.addUserRole(user.id, randomUUID())).rejects.toMatchObject({ status: 422 });
     await expect(repo.getUser(randomUUID())).rejects.toMatchObject({ status: 404 });

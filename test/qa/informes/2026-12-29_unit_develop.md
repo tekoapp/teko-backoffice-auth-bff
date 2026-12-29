@@ -61,3 +61,16 @@ install --frozen-lockfile desde limpio en verde; typecheck, format check y build
 Totales: 234 pasaron, 0 fallaron, de 234 (21 archivos; líneas 98,55%). Lint: 0 errores, 4 advertencias.
 
 Veredicto: APROBADO CON OBSERVACIONES. Siguen abiertas las observaciones de la primera corrida.
+
+## Tercera corrida: segunda revisión
+
+Rama / commit: develop / b9d3fa6. Windows 11, Node 24.24.0, pnpm 12.29.0, sin Docker.
+
+Clon limpio con `--frozen-lockfile`: typecheck, lint (0 errores, 0 advertencias), format check, build, `verify:forbidden` y `pnpm audit` (nivel alto) en verde.
+
+Totales: 234 pasaron, 0 fallaron, de 234 (21 archivos; líneas 98,56%). La integración contra Postgres no se corrió
+(sin Docker).
+
+Cambio verificado: se eliminan las 4 advertencias de lint y se corrige la documentación heredada.
+
+Veredicto: APROBADO.

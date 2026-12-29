@@ -14,6 +14,10 @@ export type PermissionSourceName = (typeof PERMISSION_SOURCES)[number];
 export const CLAIMS_TOKENS = ['both', 'access', 'id'] as const;
 export type ClaimsTokenName = (typeof CLAIMS_TOKENS)[number];
 
+/** Cómo se autentica el cliente en el endpoint de tokens (`AUTH_<ID>_CLIENT_AUTH_METHOD`). */
+export const CLIENT_AUTH_METHODS = ['client_secret_post', 'client_secret_basic', 'none'] as const;
+export type ClientAuthMethod = (typeof CLIENT_AUTH_METHODS)[number];
+
 export interface EndpointSourceConfig {
   /** URL con placeholders `{subject}`, `{email}`, `{provider}` (se codifican con encodeURIComponent). */
   url: string;
@@ -45,6 +49,10 @@ export interface OidcProviderConfig extends BaseProviderConfig {
   issuer: string;
   clientId: string;
   clientSecret?: string;
+  /** Sin definir: `client_secret_post` con secreto, o cliente público sin él. */
+  clientAuthMethod?: ClientAuthMethod;
+  /** Valores de `acr_values` (separados por espacio) que se piden en la autorización. */
+  acrValues?: string;
   redirectUri: string;
   scopes: string;
   claims: {
@@ -238,6 +246,36 @@ function oidcTokenOptions(
   };
 }
 
+/** `CLIENT_AUTH_METHOD` y `ACR_VALUES`. */
+function oidcClientOptions(
+  get: Get,
+  prefix: string,
+  hasSecret: boolean,
+): Pick<OidcProviderConfig, 'clientAuthMethod' | 'acrValues'> {
+  const raw = get('CLIENT_AUTH_METHOD');
+  const clientAuthMethod = raw
+    ? z
+        .enum(CLIENT_AUTH_METHODS, {
+          message: `${prefix}CLIENT_AUTH_METHOD debe ser ${CLIENT_AUTH_METHODS.join(', ')}`,
+        })
+        .parse(raw.toLowerCase())
+    : undefined;
+  if (clientAuthMethod && (clientAuthMethod === 'none') === hasSecret) {
+    throw new ProviderConfigError(
+      `${prefix}CLIENT_AUTH_METHOD=${clientAuthMethod} no es compatible con ` +
+        `${hasSecret ? 'definir' : 'omitir'} ${prefix}CLIENT_SECRET`,
+    );
+  }
+  const acrValues = get('ACR_VALUES')
+    ?.split(/[\s,]+/)
+    .filter(Boolean)
+    .join(' ');
+  return {
+    ...(clientAuthMethod ? { clientAuthMethod } : {}),
+    ...(acrValues ? { acrValues } : {}),
+  };
+}
+
 function oidcProvider(base: ProviderBase, get: Get, prefix: string, ctx: Ctx): OidcProviderConfig {
   const required = (key: string): string => {
     const value = get(key);
@@ -268,6 +306,7 @@ function oidcProvider(base: ProviderBase, get: Get, prefix: string, ctx: Ctx): O
     issuer,
     clientId: required('CLIENT_ID'),
     ...(clientSecret ? { clientSecret } : {}),
+    ...oidcClientOptions(get, prefix, Boolean(clientSecret)),
     redirectUri: get('REDIRECT_URI') ?? `${ctx.publicApiUrl}/api/auth/v1/callback/${base.id}`,
     scopes: get('SCOPES') ?? 'openid profile email',
     claims: oidcClaims(get),

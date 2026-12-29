@@ -38,6 +38,7 @@ export class OidcProvider implements AuthProvider<OidcProviderConfig> {
       redirectUri: this.config.redirectUri,
       scope: this.config.scopes,
       ...(this.config.resource ? { resource: this.config.resource } : {}),
+      ...(this.config.acrValues ? { acrValues: this.config.acrValues } : {}),
     });
   }
 

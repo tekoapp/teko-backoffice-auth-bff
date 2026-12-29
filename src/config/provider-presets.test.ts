@@ -176,3 +176,34 @@ describe('provider-presets', () => {
     expect(fillPreset('{issuer}/v1/me', 'https://x.test//')).toBe('https://x.test/v1/me');
   });
 });
+
+describe('opciones de autorización del cliente', () => {
+  it('CLIENT_AUTH_METHOD queda sin definir por defecto y acepta los métodos soportados', () => {
+    expect(acme(minimal).clientAuthMethod).toBeUndefined();
+    expect(acme({ ...minimal, AUTH_ACME_CLIENT_AUTH_METHOD: 'client_secret_basic' })).toMatchObject(
+      { clientAuthMethod: 'client_secret_basic' },
+    );
+  });
+
+  it('rechaza un método desconocido o incoherente con el secreto', () => {
+    const { AUTH_ACME_CLIENT_SECRET: _secret, ...publicClient } = minimal;
+
+    expect(() => acme({ ...minimal, AUTH_ACME_CLIENT_AUTH_METHOD: 'tls' })).toThrow(
+      'AUTH_ACME_CLIENT_AUTH_METHOD',
+    );
+    expect(() =>
+      acme({ ...publicClient, AUTH_ACME_CLIENT_AUTH_METHOD: 'client_secret_post' }),
+    ).toThrow('AUTH_ACME_CLIENT_SECRET');
+    expect(() => acme({ ...minimal, AUTH_ACME_CLIENT_AUTH_METHOD: 'none' })).toThrow(
+      'AUTH_ACME_CLIENT_SECRET',
+    );
+  });
+
+  it('ACR_VALUES acepta valores separados por coma o espacio', () => {
+    expect(acme(minimal).acrValues).toBeUndefined();
+    expect(
+      acme({ ...minimal, AUTH_ACME_ACR_VALUES: ' urn:guardian:acr:2, urn:guardian:acr:1 ' })
+        .acrValues,
+    ).toBe('urn:guardian:acr:2 urn:guardian:acr:1');
+  });
+});

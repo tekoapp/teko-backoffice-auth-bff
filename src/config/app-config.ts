@@ -312,7 +312,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     appBaseUrl,
     publicApiUrl,
     allowedReturnOrigins: e.ALLOWED_RETURN_ORIGINS ?? [appOrigin],
-    postLogoutRedirectUri: e.POST_LOGOUT_REDIRECT_URI ?? `${appBaseUrl}/`,
+    postLogoutRedirectUri: e.POST_LOGOUT_REDIRECT_URI ?? `${appBaseUrl}/auth/logged-out`,
     databaseUrl: e.DATABASE_URL,
     loginStateSecret: e.LOGIN_STATE_SECRET,
     session,

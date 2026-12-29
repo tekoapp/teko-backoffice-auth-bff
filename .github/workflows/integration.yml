@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   integration:
-    if: vars.ACTIONS_ENABLED != 'false' && (github.event.repository.private != true || vars.ACTIONS_ON_PRIVATE == 'true')
+    if: vars.ACTIONS_ENABLED != 'false' && (github.event.repository.private != true || vars.ACTIONS_ON_PRIVATE == 'true') && vars.INTEGRATION_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:

@@ -27,8 +27,12 @@ Ninguno abierto.
 ## Observaciones
 
 - No se corrieron los tests de integración (`test:integration`): el cambio no toca los repositorios.
-- El menú muestra el correo y no el nombre del usuario: la sesión no recibe el nombre desde este proveedor.
 
 ## Veredicto
 
 APROBADO.
+
+## Segunda corrida: IdP sin respuesta y nombre del staff
+
+Rama / commit: feat/guardian-login / 08fc2fc. 253 pasaron de 253 (23 archivos); sentencias 96,79 %, ramas 86,63 %.
+Humo `@real` contra guardian 1.12.1: 2 de 2, con el nombre del usuario en el menú. APROBADO.

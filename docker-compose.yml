@@ -1,0 +1,53 @@
+# Levanta SÓLO este BFF y lo conecta al stack del platform (Postgres, Redis, Keycloak).
+#   1) cd ../upstream-platform/compose && docker compose --profile infra --profile idp up -d
+#   2) export NPM_TOKEN=$(gh auth token)           # token con read:packages (no se imprime ni se guarda en la imagen)
+#   3) docker compose up --build
+# Pensado para Docker Desktop (host.docker.internal). En Linux agregar `extra_hosts: ["host.docker.internal:host-gateway"]`.
+# Para desarrollar con recarga usar `pnpm dev` en el host (ver README).
+name: teko-backoffice-auth-bff
+
+services:
+  auth-bff-migrate:
+    build:
+      context: .
+      target: migrate
+      secrets: [npm_token]
+    image: teko-backoffice-auth-bff-migrate:local
+    environment:
+      DATABASE_URL: postgresql://teko-backoffice:dev-only-postgres-password@host.docker.internal:5432/teko_backoffice_auth
+
+  auth-bff:
+    depends_on:
+      auth-bff-migrate:
+        condition: service_completed_successfully
+    build:
+      context: .
+      secrets: [npm_token]
+    image: teko-backoffice-auth-bff:local
+    ports:
+      - '3001:3000'
+    environment:
+      NODE_ENV: development
+      LOG_LEVEL: info
+      COOKIE_PREFIX: knx
+      COOKIE_SECURE: 'false'
+      APP_BASE_URL: http://localhost:5173
+      PUBLIC_API_URL: http://localhost:3001
+      ALLOWED_RETURN_ORIGINS: http://localhost:5173
+      DATABASE_URL: postgresql://teko-backoffice:dev-only-postgres-password@host.docker.internal:5432/teko_backoffice_auth
+      REDIS_URL: redis://host.docker.internal:6379
+      LOGIN_STATE_SECRET: ZGV2LW9ubHktbG9naW4tc3RhdGUtc2VjcmV0LTMyYiE=
+      AUTH_PROVIDERS: keycloak,local
+      AUTH_KEYCLOAK_TYPE: oidc
+      AUTH_KEYCLOAK_ISSUER: http://host.docker.internal:8081/realms/teko-backoffice
+      AUTH_KEYCLOAK_ALLOW_INSECURE: 'true'
+      AUTH_KEYCLOAK_CLIENT_ID: teko-backoffice-auth-bff
+      AUTH_KEYCLOAK_CLIENT_SECRET: dev-only-client-secret-change-me
+      AUTH_KEYCLOAK_PERMISSIONS_CLAIM_PATH: resource_access.*.roles
+      AUTH_KEYCLOAK_ROLES_CLAIM_PATH: realm_access.roles
+      AUTH_LOCAL_TYPE: local
+      AUTH_LOCAL_PERMISSIONS_SOURCE: database
+
+secrets:
+  npm_token:
+    environment: NPM_TOKEN

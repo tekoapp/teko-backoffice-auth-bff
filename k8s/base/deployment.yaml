@@ -1,0 +1,79 @@
+# teko-backoffice:keep (readiness en /health/ready, que consulta la base; la migración es el Job de k8s/components/migrate)
+# Variante BFF por defecto (puerto 3000, health en /api/<mod>/v1/health).
+# Variante web: usar el componente components/web (puerto 8080, /healthz, volúmenes tmp para nginx).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: teko-backoffice-auth-bff
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: teko-backoffice-auth-bff
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: teko-backoffice-auth-bff
+    spec:
+      serviceAccountName: teko-backoffice-auth-bff
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: teko-backoffice-auth-bff
+          image: teko-backoffice-auth-bff
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: teko-backoffice-auth-bff
+            - configMapRef:
+                name: teko-backoffice-auth-bff-env
+            - secretRef:
+                name: teko-backoffice-auth-bff-secrets
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet: { path: /api/auth/v1/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /api/auth/v1/health, port: http }
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /api/auth/v1/health/ready, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

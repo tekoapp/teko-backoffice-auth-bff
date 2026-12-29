@@ -32,13 +32,21 @@ const GUARDIAN_ENV = {
 };
 
 /** IdP falso con forma de guardian: access token JWT firmado con `aud` = recurso y el claim `permissions`. */
-async function boot(accessToken: () => Promise<string>) {
+async function boot(
+  accessToken: () => Promise<string>,
+  idClaims: Record<string, unknown> = {
+    sub: 'usr_1',
+    email: 'ana@acme.test',
+    email_verified: true,
+    name: 'Ana',
+  },
+) {
   const fetchSpy = vi.fn(async () => new Response('{}'));
   const ports = new FakeOidcPortFactory(() => ({
     accessToken: '',
     refreshToken: 'grt1_r',
     expiresIn: 900,
-    idClaims: { sub: 'usr_1', email: 'ana@acme.test', email_verified: true, name: 'Ana' },
+    idClaims,
   }));
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot({ env: testEnv(GUARDIAN_ENV), redis: new FakeRedis() })],
@@ -121,6 +129,29 @@ describe('preset guardian de punta a punta (IdP falso)', () => {
     expect(setCookie.some((c) => c.startsWith('knx_sid=') && !c.startsWith('knx_sid=;'))).toBe(
       false,
     );
+  });
+
+  it.each([
+    ['name de userinfo', { name: 'Ana Staff' }, 'Ana Staff'],
+    ['given_name y family_name', { given_name: 'Ana', family_name: 'Staff' }, 'Ana Staff'],
+    ['sin nombre, el correo', {}, 'ana@acme.test'],
+    ['userinfo caído, el correo', undefined, 'ana@acme.test'],
+  ])('nombre en la sesión: %s', async (_case, userInfo, expected) => {
+    const booted = await boot(
+      () => signedAccessToken({ sub: 'usr_1' }, { issuer: ISSUER, audience: [API, ISSUER] }),
+      { sub: 'usr_1', email: 'ana@acme.test', email_verified: true },
+    );
+    app = booted.app;
+    if (userInfo) booted.port.state.userInfo = userInfo;
+    else booted.port.state.userInfoError = new TypeError('fetch failed');
+
+    const { http, callback } = await login(app);
+
+    const cookies = (callback.headers['set-cookie'] as unknown as string[])
+      .map((c) => c.split(';')[0] as string)
+      .join('; ');
+    const session = await http.get(`${B}/session`).set('Cookie', cookies).expect(200);
+    expect(session.body.displayName).toBe(expected);
   });
 
   it('sin AUTH_GUARDIAN_RESOURCE el arranque falla con un error claro', async () => {

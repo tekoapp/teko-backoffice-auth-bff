@@ -21,6 +21,7 @@ import {
   FakeRedis,
   InMemoryAuthRepository,
   fakeJwt,
+  rejectedByIdp,
 } from '../support/fakes.js';
 
 const B = '/api/auth/v1';
@@ -192,10 +193,33 @@ describe.each(['redis', 'jwt'] as const)(
 
       expiring();
       const sid = await loginOidc();
-      keycloak().state.refreshError = new Error('invalid_grant');
+      keycloak().state.refreshError = rejectedByIdp();
       const rejected = await call({ sid }).expect(401);
       expect(rejected.body).toMatchObject({ code: 'SESSION_REFRESH_REJECTED' });
       expect(JSON.stringify(rejected.body)).not.toContain('invalid_grant');
+    });
+
+    it('IdP sin responder: 503 IDP_UNAVAILABLE, la sesión y sus tokens quedan para reintentar', async () => {
+      expiring();
+      const sid = await loginOidc();
+      for (const failure of [
+        new TypeError('fetch failed'),
+        Object.assign(new Error('bad gateway'), { status: 502 }),
+        Object.assign(new Error('operation timed out'), { code: 'OAUTH_TIMEOUT' }),
+        new Error('respuesta inesperada'),
+      ]) {
+        keycloak().state.refreshError = failure;
+        const res = await call({ sid }).expect(503);
+        expect(res.body).toMatchObject({ status: 503, code: 'IDP_UNAVAILABLE' });
+      }
+      const session = await http.get(`${B}/session`).set('Cookie', `knx_sid=${sid}`).expect(503);
+      expect(session.body).toMatchObject({ code: 'IDP_UNAVAILABLE' });
+
+      delete keycloak().state.refreshError;
+      const retry = await call({ sid }).expect(200);
+      expect(retry.body.accessToken).toBe('access-2');
+      await tick();
+      expect(h.repo.events.map((e) => e.type)).not.toContain('REFRESH_FAILED');
     });
 
     it('400 sesión de proveedor local', async () => {
@@ -224,7 +248,7 @@ describe.each(['redis', 'jwt'] as const)(
     it('401 sin filtrar detalles si el IdP rechaza el refresh; la sesión se destruye', async () => {
       expiring();
       const sid = await loginOidc();
-      keycloak().state.refreshError = new Error('invalid_grant: token revocado');
+      keycloak().state.refreshError = rejectedByIdp();
       const res = await call({ sid }).expect(401);
       expect(JSON.stringify(res.body)).not.toContain('invalid_grant');
       await tick();

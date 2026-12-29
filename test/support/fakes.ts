@@ -119,12 +119,19 @@ export interface FakePortState {
   tokens: OidcTokenSet;
   refreshTokens?: OidcTokenSet;
   refreshError?: Error;
+  userInfo?: Record<string, unknown>;
+  userInfoError?: Error;
   exchangeError?: Error;
   endSession: boolean;
   clientCredentialsCalls: number;
   refreshCalls: number;
   verifyCalls: number;
   lastCheck?: { codeVerifier: string; state: string; nonce: string };
+}
+
+/** Rechazo explícito del endpoint de tokens, con la forma del error de openid-client. */
+export function rejectedByIdp(error = 'invalid_grant'): Error {
+  return Object.assign(new Error(error), { error, status: 400 });
 }
 
 export class FakeOidcPort implements OidcPort {
@@ -160,6 +167,10 @@ export class FakeOidcPort implements OidcPort {
     this.state.lastCheck = checks;
     if (this.state.exchangeError) throw this.state.exchangeError;
     return this.state.tokens;
+  }
+  async userInfo() {
+    if (this.state.userInfoError) throw this.state.userInfoError;
+    return this.state.userInfo ?? {};
   }
   async refresh(_token: string) {
     this.state.refreshCalls += 1;

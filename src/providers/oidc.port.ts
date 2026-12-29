@@ -34,6 +34,8 @@ export interface OidcPort {
     checks: { codeVerifier: string; state: string; nonce: string },
   ): Promise<OidcTokenSet>;
   refresh(refreshToken: string): Promise<OidcTokenSet>;
+  /** Claims de `userinfo` del sujeto; vacío si el IdP no publica el endpoint. */
+  userInfo(accessToken: string, subject: string): Promise<Record<string, unknown>>;
   /**
    * Verifica el access token (firma con el JWKS del issuer, `iss`, `aud` = `accessTokenAudience`, `exp`) y devuelve
    * sus claims. Lanza `AccessTokenError` si es opaco o inválido.
@@ -169,6 +171,12 @@ class OpenIdClientPort implements OidcPort {
     return toTokenSet(
       await client.refreshTokenGrant(config, refreshToken, resourceParameters(this.cfg.resource)),
     );
+  }
+
+  async userInfo(accessToken: string, subject: string): Promise<Record<string, unknown>> {
+    const config = await this.discover();
+    if (!config.serverMetadata().userinfo_endpoint) return {};
+    return { ...(await client.fetchUserInfo(config, accessToken, subject)) };
   }
 
   async verifyAccessToken(accessToken: string): Promise<Record<string, unknown>> {

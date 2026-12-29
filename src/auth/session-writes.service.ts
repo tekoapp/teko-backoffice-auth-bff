@@ -1,9 +1,10 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { SessionStore, type SessionHandle } from '@konnectere/bff-kit';
 import { KeyedLock } from '../common/keyed-lock.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { LoginEventsService, type RequestMeta } from '../events/login-events.service.js';
 import { ProviderRegistry } from '../providers/provider.registry.js';
+import { isRefreshRejected } from '../providers/refresh-rejection.js';
 import { slidingExpiry, type SessionTtl } from '../session/session-policy.js';
 import { type AuthSession, toPublicSession, type PublicSession } from './auth-session.js';
 import { SessionPermissions } from './session-permissions.js';
@@ -84,7 +85,13 @@ export class SessionWrites {
       this.logger.warn(
         `Refresh falló (${session.provider}): ${error instanceof Error ? error.message : 'error'}`,
       );
-      return fail('No se pudo refrescar la sesión');
+      if (isRefreshRejected(error)) return fail('No se pudo refrescar la sesión');
+      // El IdP no respondió bien: la sesión y sus tokens quedan como estaban para reintentar.
+      throw new SessionError(
+        'IDP_UNAVAILABLE',
+        'El proveedor de identidad no está disponible',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
     }
     if (result.identity.subject !== session.subject)
       return fail('El token refrescado pertenece a otro sujeto');

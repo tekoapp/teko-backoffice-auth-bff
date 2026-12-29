@@ -42,6 +42,7 @@ import type { AuthSession } from './auth-session.js';
 import { DEVICE_COOKIE_MAX_AGE_SECONDS, resolveDeviceId } from '../security/device.js';
 import { forgotBody, localLoginBody, resetBody, returnToQuery } from './auth.dto.js';
 import { AuthService } from './auth.service.js';
+import { SessionErrorFilter } from './internal-error.filter.js';
 import { isProviderUnavailable } from './login-error.js';
 import { LoginRedirectFilter } from './login-redirect.filter.js';
 
@@ -55,6 +56,7 @@ export function metaOf(req: Request): RequestMeta {
 
 @ApiTags('auth')
 @Controller()
+@UseFilters(SessionErrorFilter)
 export class AuthController {
   /** Nombres según `COOKIE_PREFIX`/`COOKIE_SECURE`/`COOKIE_DOMAIN` (`knx_sid`, `__Host-knx_csrf`, ...). */
   private readonly cookieNames: AuthCookieNames;

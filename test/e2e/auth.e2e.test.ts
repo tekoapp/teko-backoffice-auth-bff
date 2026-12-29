@@ -14,6 +14,7 @@ import {
   FakeRedis,
   InMemoryAuthRepository,
   fakeJwt,
+  rejectedByIdp,
 } from '../support/fakes.js';
 
 const B = '/api/auth/v1';
@@ -309,7 +310,7 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
       .expect(200);
     expect(ok.body.userId).toBeDefined();
     collect(ok, jar);
-    h.ports.ports.get('keycloak')!.state.refreshError = new Error('invalid_grant');
+    h.ports.ports.get('keycloak')!.state.refreshError = rejectedByIdp();
     await http
       .post(`${B}/refresh`)
       .set('Cookie', cookie(jar))

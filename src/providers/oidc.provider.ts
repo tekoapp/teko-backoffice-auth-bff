@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { extractBoolean, extractFirst, extractStrings } from '../common/claim-path.js';
 import { decodeJwtPayload } from '../common/jwt.js';
 import type { OidcProviderConfig } from '../config/providers-config.js';
@@ -14,8 +15,18 @@ export interface OidcLoginResult {
   claims: Record<string, unknown>;
 }
 
+/** El claim de nombre configurado; si falta, `given_name` (y `family_name`). */
+function displayNameOf(claims: Record<string, unknown>, path: string): string | undefined {
+  const full = extractFirst(claims, path);
+  if (full) return full;
+  const given = extractFirst(claims, 'given_name');
+  if (!given) return undefined;
+  return [given, extractFirst(claims, 'family_name')].filter(Boolean).join(' ');
+}
+
 /** Proveedor OIDC genérico: cualquier issuer con discovery, claims y rutas de roles configurables. */
 export class OidcProvider implements AuthProvider<OidcProviderConfig> {
+  private readonly logger = new Logger(OidcProvider.name);
   private m2m?: { token: string; expiresAt: number };
 
   constructor(
@@ -48,7 +59,22 @@ export class OidcProvider implements AuthProvider<OidcProviderConfig> {
   ): Promise<OidcLoginResult> {
     const callbackUrl = new URL(this.config.redirectUri);
     callbackUrl.search = search;
-    return await this.normalize(await this.port.exchange(callbackUrl, checks));
+    const result = await this.normalize(await this.port.exchange(callbackUrl, checks));
+    return await this.withName(result);
+  }
+
+  /** Si el id token no trae nombre se pide a `userinfo`; si falla, el login sigue sin él. */
+  private async withName(result: OidcLoginResult): Promise<OidcLoginResult> {
+    const { identity, tokens } = result;
+    if (identity.name) return result;
+    const info = await this.port
+      .userInfo(tokens.accessToken, identity.subject)
+      .catch((error: unknown) => {
+        this.logger.warn(`userinfo falló: ${error instanceof Error ? error.message : 'error'}`);
+        return {};
+      });
+    const name = displayNameOf(info, this.config.claims.name);
+    return name ? { ...result, identity: { ...identity, name } } : result;
   }
 
   async refresh(refreshToken: string): Promise<OidcLoginResult> {
@@ -75,7 +101,7 @@ export class OidcProvider implements AuthProvider<OidcProviderConfig> {
     const subject = extractFirst(claims, map.subject);
     if (!subject) throw new Error(`El token no contiene el claim de sujeto (${map.subject})`);
     const email = extractFirst(claims, map.email);
-    const name = extractFirst(claims, map.name);
+    const name = displayNameOf(claims, map.name);
     const username = extractFirst(claims, map.username);
     const picture = extractFirst(claims, map.picture);
     return {

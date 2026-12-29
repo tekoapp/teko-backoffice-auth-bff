@@ -977,7 +977,8 @@ HTTP/1.1 204 No Content
 - **Respuesta:** `200 { accessToken, accessTokenExpiresAt }` (epoch ms) con `Cache-Control: no-store`. Errores
   `application/problem+json` con `code`: `400` `INVALID_REQUEST` (body) o `SESSION_WITHOUT_IDP_TOKEN` (proveedor `local`);
   `401` `INVALID_API_KEY`, `SESSION_NOT_FOUND`, `SESSION_NO_REFRESH_TOKEN` o `SESSION_REFRESH_REJECTED` (la sesión se
-  destruye). Sin rate limit por IP (como todo `/internal/*`).
+  destruye, solo ante un rechazo explícito como `invalid_grant`); `503` `IDP_UNAVAILABLE` (el IdP no responde o falla: la
+  sesión se conserva). Sin rate limit por IP (como todo `/internal/*`).
 
 ```bash
 curl -s -X POST "$AUTH/internal/session/refresh" -H "X-Api-Key: $API_KEY" \

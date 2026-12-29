@@ -41,6 +41,9 @@ Verificación: `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test &&
 - Un error del callback vuelve a `/auth/login?error=<código>` (`invalid_state`, `access_denied`, `forbidden`,
   `rate_limited`, `login_failed`, `provider_unavailable`).
 - El logout vuelve a `POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
+- Si el IdP no responde durante un refresh: `503 IDP_UNAVAILABLE` y la sesión se conserva; solo un rechazo explícito
+  (`invalid_grant`) la destruye.
+- El nombre del staff sale del id token o de `userinfo` (scope `profile`); sin nombre se muestra el correo.
 - Refresh, deslizamiento y logout de una sesión van de a uno (en memoria): **una sola réplica**.
 - M2M: core-bff pide el access token en `POST /api/auth/v1/internal/session/refresh` con `X-Api-Key` (hash en
   `SERVICE_API_KEYS`).

@@ -123,16 +123,17 @@ Content-Type: application/json
 200 { "accessToken": "<token>", "accessTokenExpiresAt": <epoch ms> }   Cache-Control: no-store
 ```
 
-| Caso                                                                    | Respuesta                                                                                 | `code`                      |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------- |
-| Token vigente (le faltan más de `TOKEN_REFRESH_SKEW_SECONDS`)           | `200` con el token actual, sin llamar al IdP                                              | —                           |
-| Token vencido o por vencer, con refresh token                           | `200` con el token nuevo; refresca con el mismo lock por sesión que `/session` y persiste | —                           |
-| `sid` ausente, vacío, de menos de 16 caracteres o con propiedades extra | `400` (validación del body)                                                               | `INVALID_REQUEST`           |
-| Sesión inexistente o expirada                                           | `401`                                                                                     | `SESSION_NOT_FOUND`         |
-| Sesión de proveedor `local` (no tiene token de IdP)                     | `400` con un mensaje claro                                                                | `SESSION_WITHOUT_IDP_TOKEN` |
-| Token vencido y la sesión no tiene refresh token                        | `401`                                                                                     | `SESSION_NO_REFRESH_TOKEN`  |
-| El IdP rechaza el refresh                                               | `401` sin detalles del IdP; la sesión se destruye y se registra `REFRESH_FAILED`          | `SESSION_REFRESH_REJECTED`  |
-| Sin `X-Api-Key` o clave inválida                                        | `401`                                                                                     | `INVALID_API_KEY`           |
+| Caso                                                                    | Respuesta                                                                                     | `code`                      |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------- |
+| Token vigente (le faltan más de `TOKEN_REFRESH_SKEW_SECONDS`)           | `200` con el token actual, sin llamar al IdP                                                  | —                           |
+| Token vencido o por vencer, con refresh token                           | `200` con el token nuevo; refresca con el mismo lock por sesión que `/session` y persiste     | —                           |
+| `sid` ausente, vacío, de menos de 16 caracteres o con propiedades extra | `400` (validación del body)                                                                   | `INVALID_REQUEST`           |
+| Sesión inexistente o expirada                                           | `401`                                                                                         | `SESSION_NOT_FOUND`         |
+| Sesión de proveedor `local` (no tiene token de IdP)                     | `400` con un mensaje claro                                                                    | `SESSION_WITHOUT_IDP_TOKEN` |
+| Token vencido y la sesión no tiene refresh token                        | `401`                                                                                         | `SESSION_NO_REFRESH_TOKEN`  |
+| El IdP no responde, da 5xx o tarda demasiado                            | `503`; la sesión y sus tokens se conservan para reintentar (igual en `/session` y `/refresh`) | `IDP_UNAVAILABLE`           |
+| El IdP rechaza el refresh                                               | `401` sin detalles del IdP; la sesión se destruye y se registra `REFRESH_FAILED`              | `SESSION_REFRESH_REJECTED`  |
+| Sin `X-Api-Key` o clave inválida                                        | `401`                                                                                         | `INVALID_API_KEY`           |
 
 Los errores son `application/problem+json`: el consumidor decide por `code`, no por el texto de `detail`.
 

@@ -1,4 +1,8 @@
-const TOKEN = /\[\s*(?:'([^']+)'|"([^"]+)"|(\*|\d+))\s*\]|([^.[\]]+)/g;
+// Segmentos: ['clave con puntos'], ["clave"], [*], [0] o una clave simple.
+const QUOTED = String.raw`'([^']+)'|"([^"]+)"`;
+const BRACKET = String.raw`\[\s*(?:${QUOTED}|(\*|\d+))\s*\]`;
+const PLAIN = String.raw`([^.[\]]+)`;
+const TOKEN = new RegExp(`${BRACKET}|${PLAIN}`, 'g');
 
 type Segment = { kind: 'key'; key: string } | { kind: 'wild' } | { kind: 'index'; index: number };
 

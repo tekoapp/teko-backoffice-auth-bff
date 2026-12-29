@@ -74,3 +74,15 @@ Totales: 234 pasaron, 0 fallaron, de 234 (21 archivos; líneas 98,56%). La integ
 Cambio verificado: se eliminan las 4 advertencias de lint y se corrige la documentación heredada.
 
 Veredicto: APROBADO.
+
+## Cuarta corrida: nombres en inglés
+
+Rama / commit: develop / 9d66480. Windows 11, Node 24.24.0, pnpm 12.29.0, sin Docker.
+
+Cambio verificado: módulos, rutas, paquetes e identificadores pasan a inglés.
+
+typecheck, lint (0 errores, 0 advertencias), format check, build y verify:forbidden en verde.
+
+Totales: 234 pasaron, 0 fallaron, de 234 (21 archivos). La integración contra Postgres no se corrió (sin Docker).
+
+Veredicto: APROBADO.

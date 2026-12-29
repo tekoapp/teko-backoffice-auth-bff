@@ -50,8 +50,13 @@ Verificación: `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test &&
 | `ACTIONS_ON_PRIVATE`                                                     | (con `true` permite correr si el repo es privado) | en privado no corre nada |
 | `SECURITY_SCAN_ENABLED`                                                  | gitleaks, Trivy, jscpd, CodeQL, dependency-review | encendido                |
 | `DOCKER_ENABLED`                                                         | build de imagen y smoke (no se publica)           | encendido                |
+| `INTEGRATION_ENABLED`                                                    | integración contra Postgres real                  | encendido                |
 | `RELEASE_ENABLED`                                                        | release (tag y GitHub Release)                    | encendido                |
 | `SECURITY_CODEQL`, `SECURITY_DEPENDENCY_REVIEW`, `SECURITY_SARIF_UPLOAD` | con `true` los activa en privado                  | solo en público          |
 
 Secreto opcional `GH_TOKEN`: sin él el release no commitea `CHANGELOG.md`/`package.json` (avisa y sigue).
 No instala nada de GitHub Packages.
+
+Con el plan Free de GitHub, las variables y los secretos de organización no llegan a repos privados. Al pasar este
+repo a privado, para volver a encender el CI hay que cargar en el propio repo `ACTIONS_ON_PRIVATE=true` y `GH_TOKEN` si se usa (o
+subir de plan). El apagado por defecto no depende de esa carga.

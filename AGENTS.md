@@ -39,4 +39,4 @@ sesión `redis` o `jwt` con cookie httpOnly. Ver `README.md`, `ARCHITECTURE.md` 
 | `commands/` | Flujos reutilizables (branch, commit, check)                               |
 | `skills/`   | Procedimientos OpenSpec (propose, apply, archive)                          |
 
-Fuente canónica de reglas del ecosistema: [`konnectere-platform/docs/agents/RULES.md`](https://github.com/konnectere/konnectere-platform/blob/develop/docs/agents/RULES.md).
+Fuente canónica de reglas del ecosistema: [`konnectere-platform/docs/agents/RULES.md`](https://github.com/konnectere/konnectere-platform/blob/master/docs/agents/RULES.md).

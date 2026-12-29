@@ -22,22 +22,14 @@ WORKDIR /app
 
 # --- deps: descarga el store completo desde el lockfile (cacheable) ---
 FROM base AS deps
-COPY pnpm-lock.yaml pnpm-workspace.yaml* .npmrc* ./
-RUN --mount=type=secret,id=npm_token \
-    --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    if [ -f /run/secrets/npm_token ]; then \
-      echo "//npm.pkg.github.com/:_authToken=$(cat /run/secrets/npm_token)" >> /root/.npmrc; \
-    fi; \
+COPY pnpm-lock.yaml pnpm-workspace.yaml* ./
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm fetch
 
 # --- build: compila TypeScript y genera el cliente de Prisma (sólo descarta lo que no pasa al runtime) ---
 FROM deps AS build
 COPY . .
-RUN --mount=type=secret,id=npm_token \
-    --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    if [ -f /run/secrets/npm_token ]; then \
-      echo "//npm.pkg.github.com/:_authToken=$(cat /run/secrets/npm_token)" >> /root/.npmrc; \
-    fi; \
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --prefer-offline \
     && (test ! -f prisma/schema.prisma || pnpm exec prisma generate) \
     && pnpm build
@@ -47,12 +39,8 @@ RUN --mount=type=secret,id=npm_token \
 FROM base AS prod-deps
 ARG WITH_FCM
 ARG WITH_OTEL
-COPY pnpm-lock.yaml pnpm-workspace.yaml* .npmrc* package.json ./
-RUN --mount=type=secret,id=npm_token \
-    --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    if [ -f /run/secrets/npm_token ]; then \
-      echo "//npm.pkg.github.com/:_authToken=$(cat /run/secrets/npm_token)" >> /root/.npmrc; \
-    fi; \
+COPY pnpm-lock.yaml pnpm-workspace.yaml* package.json ./
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     if [ "$WITH_FCM" = "true" ] || [ "$WITH_OTEL" = "true" ]; then opt=""; else opt="--no-optional"; fi; \
     pnpm install --frozen-lockfile --prod --ignore-scripts $opt \
     # El cliente generado importa sólo el compilador de consultas de PostgreSQL: se descartan los de otros motores.
@@ -63,12 +51,8 @@ RUN --mount=type=secret,id=npm_token \
 # --- migrate-deps: sólo la CLI de Prisma y su cierre de dependencias. Parte de `base` por la misma razón y reusa las versiones
 # del lockfile (el manifiesto es otro, así que no puede ser --frozen-lockfile) ---
 FROM base AS migrate-deps
-COPY pnpm-lock.yaml pnpm-workspace.yaml* .npmrc* package.json ./
-RUN --mount=type=secret,id=npm_token \
-    --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    if [ -f /run/secrets/npm_token ]; then \
-      echo "//npm.pkg.github.com/:_authToken=$(cat /run/secrets/npm_token)" >> /root/.npmrc; \
-    fi; \
+COPY pnpm-lock.yaml pnpm-workspace.yaml* package.json ./
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));const v=p.devDependencies.prisma;\
 fs.writeFileSync('package.json',JSON.stringify({name:'migrate',version:'0.0.0',private:true,type:'module',dependencies:{prisma:v}}))" \
     && pnpm install --no-frozen-lockfile --prod \

@@ -10,11 +10,11 @@ Referencias: [ADR 0013 (migraciones como Job e imagen mínima)](upstream-platfor
 
 ## 1. Requisitos
 
-| Herramienta       | Versión                            | Para qué                                                                     |
-| ----------------- | ---------------------------------- | ---------------------------------------------------------------------------- |
-| Node.js           | `>= 24` (`.nvmrc` = 24)            | Runtime.                                                                     |
-| pnpm              | `12.29.0` (campo `packageManager`) | **Único gestor de paquetes** del proyecto.                                   |
-| Docker Desktop    | reciente                           | Stack local y build de imagen (opcional para `pnpm dev`).                    |
+| Herramienta       | Versión                            | Para qué                                                                    |
+| ----------------- | ---------------------------------- | --------------------------------------------------------------------------- |
+| Node.js           | `>= 24` (`.nvmrc` = 24)            | Runtime.                                                                    |
+| pnpm              | `12.29.0` (campo `packageManager`) | **Único gestor de paquetes** del proyecto.                                  |
+| Docker Desktop    | reciente                           | Stack local y build de imagen (opcional para `pnpm dev`).                   |
 | GitHub CLI (`gh`) | autenticado                        | Token con `read:packages` para los paquetes `@tekoapp/*` (GitHub Packages). |
 
 El token nunca se escribe en el repo ni en la imagen. Se pasa por variable de entorno en el comando.

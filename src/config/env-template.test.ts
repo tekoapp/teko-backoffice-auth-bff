@@ -1,0 +1,50 @@
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from './app-config.js';
+
+/** `.env.template` + el secreto del cliente, que nunca va en el repo. */
+const template = () => ({
+  ...(parseEnv(readFileSync('.env.template', 'utf8')) as Record<string, string>),
+  AUTH_GUARDIAN_CLIENT_SECRET: 'secreto-de-prueba',
+});
+
+describe('.env.template', () => {
+  it('configura solo guardian, con el recurso del backoffice y puerto 3201', () => {
+    // Arrange
+    const env = template();
+
+    // Act
+    const config = loadConfig(env);
+
+    // Assert
+    expect(config.port).toBe(3201);
+    expect(config.providers.map((p) => p.id)).toEqual(['guardian']);
+    expect(config.providers[0]).toMatchObject({
+      issuer: 'http://localhost:8090',
+      clientId: 'teko-backoffice',
+      resource: ['urn:tekoapp:admin'],
+    });
+  });
+
+  it('traduce los permisos de guardian a los permisos de la UI', () => {
+    const config = loadConfig(template());
+
+    const granted = config.permissionMapper?.map([
+      'admin:all',
+      'categories:catalog:manage',
+      'payments:refund:manage',
+      'dashboard:read',
+    ]);
+
+    expect(granted).toEqual([
+      'platform:admin',
+      'teko:categories.read',
+      'teko:categories.create',
+      'teko:categories.update',
+      'teko:categories.delete',
+      'teko:payments-refund.manage',
+      'teko:dashboard.read',
+    ]);
+  });
+});

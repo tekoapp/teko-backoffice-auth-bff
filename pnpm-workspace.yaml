@@ -5,11 +5,11 @@ allowBuilds:
   argon2: true
   prisma: true
   protobufjs: false
+# Edad mínima de 7 días para dependencias; solo se exceptúan los paquetes propios.
+minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - '@tekoapp/*'
   - '@josepanz/*'
-  - eslint-scope@9.1.3
-  - eslint@10.17.0
+  - '@tekoapp/*'
 overrides:
   mysql2: '>=3.25.0 <4'
   effect: '>=3.22.1 <4'

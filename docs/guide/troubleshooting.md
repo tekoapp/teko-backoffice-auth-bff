@@ -95,15 +95,15 @@ Errores reales, con la causa tomada del código. Los mensajes van exactamente co
 
 ## F. Despliegue y contenedores
 
-| Síntoma                                                          | Causa                                                                         | Solución                                                                                          |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `pnpm install` → 401/403 sobre `@tekoapp/*`                     | Falta token de GitHub Packages con `read:packages`.                           | `env "npm_config_//npm.pkg.github.com/:_authToken=$(gh auth token)" pnpm install`.                |
-| `docker compose up` → `host.docker.internal` no resuelve (Linux) | Docker en Linux no define el alias.                                           | Agregar `extra_hosts: ["host.docker.internal:host-gateway"]`.                                     |
+| Síntoma                                                          | Causa                                                                         | Solución                                                                                               |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pnpm install` → 401/403 sobre `@tekoapp/*`                      | Falta token de GitHub Packages con `read:packages`.                           | `env "npm_config_//npm.pkg.github.com/:_authToken=$(gh auth token)" pnpm install`.                     |
+| `docker compose up` → `host.docker.internal` no resuelve (Linux) | Docker en Linux no define el alias.                                           | Agregar `extra_hosts: ["host.docker.internal:host-gateway"]`.                                          |
 | Job de migración en `Error`                                      | La migración falló: el Deployment **no** se actualiza (por diseño, ADR 0013). | Ver logs del pod del Job (`kubectl logs job/teko-backoffice-auth-bff-migrate`). Corregir y redeployar. |
-| `Readiness` en `503` con `oidc:keycloak`                         | El discovery del issuer no responde.                                          | Revisar `ISSUER` y la conectividad de egreso (NetworkPolicy).                                     |
-| `Readiness` en `503` con `redis`                                 | Redis no responde o `REDIS_URL` apunta mal.                                   | Verificar la URL y la NetworkPolicy de egreso.                                                    |
-| `/health/ready` en `503` con `postgres`                          | Base no accesible o pool agotado.                                             | Revisar `DATABASE_URL`, el Secret y la NetworkPolicy de egreso al 5432.                           |
-| El Dockerfile healthcheck falla                                  | `MODULE_ID` distinto de `auth`.                                               | Mantener `MODULE_ID=auth` o ajustar el healthcheck.                                               |
+| `Readiness` en `503` con `oidc:keycloak`                         | El discovery del issuer no responde.                                          | Revisar `ISSUER` y la conectividad de egreso (NetworkPolicy).                                          |
+| `Readiness` en `503` con `redis`                                 | Redis no responde o `REDIS_URL` apunta mal.                                   | Verificar la URL y la NetworkPolicy de egreso.                                                         |
+| `/health/ready` en `503` con `postgres`                          | Base no accesible o pool agotado.                                             | Revisar `DATABASE_URL`, el Secret y la NetworkPolicy de egreso al 5432.                                |
+| El Dockerfile healthcheck falla                                  | `MODULE_ID` distinto de `auth`.                                               | Mantener `MODULE_ID=auth` o ajustar el healthcheck.                                                    |
 
 ## G. Auditoría
 

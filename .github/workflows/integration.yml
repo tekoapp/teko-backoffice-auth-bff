@@ -1,7 +1,7 @@
 # Integración contra Postgres real (sin skips): aplica las migraciones y corre los tests con Prisma 7 + Postgres,
 # incluida la auditoría de datos (`auditPrisma`, trigger, redacción, outbox). Requiere en package.json los scripts
-# `prisma:generate`, `db:migrate` (prisma migrate deploy) y `test:integration`. Si el repo necesita cambios propios,
-# agregar el marcador `teko-backoffice:keep` en este archivo y `sync-templates` ya no lo sobrescribe.
+# `prisma:generate`, `db:migrate` (prisma migrate deploy) y `test:integration`.
+# Interruptores (variables de org o repo; ausente = encendido): ver README, "GitHub Actions".
 name: Integration
 
 on:
@@ -16,10 +16,10 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   integration:
+    if: vars.ACTIONS_ENABLED != 'false' && (github.event.repository.private != true || vars.ACTIONS_ON_PRIVATE == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -45,12 +45,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-          registry-url: https://npm.pkg.github.com
-          scope: '@tekoapp'
       - name: Instalar dependencias
         run: pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Cliente de Prisma
         run: pnpm prisma:generate
       - name: Migraciones (incluye la auditoría de datos)

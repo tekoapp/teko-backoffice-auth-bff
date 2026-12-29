@@ -1,6 +1,7 @@
 # Plantilla TekoApp Backoffice: CI para BFFs (NestJS). Copiada por scripts/sync-templates.mjs.
 # Minutos de Actions (plan Free): PRs y ramas largas únicamente (sin duplicar push+PR), `verify` corre siempre (también en cambios solo-docs),
 # se cancela la corrida anterior de la misma ref y el cache de pnpm viene de setup-node.
+# Interruptores (variables de org o repo; ausente = encendido): ver README, "GitHub Actions".
 name: CI
 
 on:
@@ -16,20 +17,19 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
-  # Seguridad y calidad (ADR 0014): gitleaks, Trivy fs y jscpd siempre; CodeQL, dependency-review, subida SARIF y
-  # SonarCloud con toggles (públicos o variable del repo). Detalle en security.yml.
+  # Seguridad y calidad (ADR 0014): gitleaks, Trivy fs y jscpd siempre; CodeQL, dependency-review y subida SARIF en repos públicos.
   security:
+    if: vars.ACTIONS_ENABLED != 'false' && (github.event.repository.private != true || vars.ACTIONS_ON_PRIVATE == 'true') && vars.SECURITY_SCAN_ENABLED != 'false'
     uses: ./.github/workflows/security.yml
     permissions:
       contents: read
       security-events: write
       actions: read
       pull-requests: write
-    secrets: inherit
   verify:
+    if: vars.ACTIONS_ENABLED != 'false' && (github.event.repository.private != true || vars.ACTIONS_ON_PRIVATE == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -39,12 +39,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-          registry-url: https://npm.pkg.github.com
-          scope: '@tekoapp'
       - name: Instalar dependencias
         run: pnpm install --frozen-lockfile
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
       # Falla ante vulnerabilidades altas o críticas (incluye devDependencies). Un advisory sin fix se
       # ignora de forma justificada: ver SECURITY.md (auditConfig.ignoreGhsas).
       - name: Auditoría de dependencias
@@ -66,10 +62,11 @@ jobs:
           path: '**/coverage'
           if-no-files-found: ignore
           retention-days: 7
-  # Humo de las imágenes (ADR 0013): construye `migrate` y `runtime` (y `runtime` con FCM), corre las migraciones contra
+  # Humo de las imágenes (ADR 0013): construye `migrate` y `runtime`, corre las migraciones contra
   # un Postgres real, levanta el runtime y llama a un endpoint que usa la base. Variables extra del runtime (claves de
   # prueba, etc.) en `.github/smoke.env` (opcional, sólo valores de prueba).
   image-smoke:
+    if: vars.ACTIONS_ENABLED != 'false' && (github.event.repository.private != true || vars.ACTIONS_ON_PRIVATE == 'true') && vars.DOCKER_ENABLED != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -102,8 +99,6 @@ jobs:
           tags: smoke-migrate:ci
           cache-from: type=gha,scope=smoke-migrate
           cache-to: type=gha,scope=smoke-migrate,mode=max
-          secrets: |
-            npm_token=${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Build runtime
         uses: docker/build-push-action@v7
         with:
@@ -113,19 +108,6 @@ jobs:
           tags: smoke-runtime:ci
           cache-from: type=gha,scope=smoke-runtime
           cache-to: type=gha,scope=smoke-runtime,mode=max
-          secrets: |
-            npm_token=${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
-      - name: Build runtime con FCM
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: runtime
-          build-args: WITH_FCM=true
-          load: true
-          tags: smoke-runtime-fcm:ci
-          cache-from: type=gha,scope=smoke-runtime
-          secrets: |
-            npm_token=${{ secrets.PACKAGES_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Migraciones contra Postgres (exit 0; y otra vez, idempotente)
         run: |
           for attempt in 1 2; do
@@ -145,35 +127,3 @@ jobs:
           if ! curl -fsS "$base"; then docker logs smoke-app; exit 1; fi
           # /ready consulta Postgres (y Redis): 200 sólo si la base responde con el esquema migrado.
           curl -fsS "$base/ready" || { docker logs smoke-app; exit 1; }
-      - name: Contenido de las imágenes (diagnóstico)
-        if: always()
-        run: |
-          for ref in smoke-migrate:ci smoke-runtime:ci smoke-runtime-fcm:ci; do
-            echo "== $ref"
-            docker run --rm --entrypoint /bin/sh "$ref" -c \
-              'echo "paquetes en .pnpm: $(ls /app/node_modules/.pnpm 2>/dev/null | wc -l)"; du -sk /app/* /app/node_modules/.pnpm/* 2>/dev/null | sort -rn | head -8; ls -d /app/node_modules/.pnpm/firebase-admin* /app/node_modules/.pnpm/@google-cloud* 2>/dev/null | head -3' || true
-          done
-      - name: Tamaño de las imágenes
-        if: always()
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
-          mb() { awk -v b="$1" 'BEGIN { printf "%.0f MB", b / 1000000 }'; }
-          {
-            echo '### Tamaño de las imágenes'
-            echo '| Imagen | `.Size` | sin comprimir (docker save) |'
-            echo '| --- | --- | --- |'
-            for pair in 'migrate:smoke-migrate:ci' 'runtime:smoke-runtime:ci' 'runtime (FCM):smoke-runtime-fcm:ci'; do
-              label="${pair%%:*}"; ref="${pair#*:}"
-              size="$(docker image inspect --format '{{.Size}}' "$ref" 2>/dev/null || true)"
-              tar_size="$(docker save "$ref" 2>/dev/null | wc -c)"
-              echo "| $label | ${size:+$(mb "$size")} | $(mb "$tar_size") |"
-            done
-            echo '| _baseline de referencia (imagen única con CLI de Prisma, antes de ADR 0013)_ | | 789 MB |'
-            # Imagen publicada hoy en `beta` (develop), si se puede bajar: medida real "antes" en el mismo runner.
-            if docker pull -q "ghcr.io/${{ github.repository }}:beta" >/dev/null 2>&1; then
-              size="$(docker image inspect --format '{{.Size}}' "ghcr.io/${{ github.repository }}:beta")"
-              echo "| publicada en \`beta\` (ahora) | $(mb "$size") | $(mb "$(docker save "ghcr.io/${{ github.repository }}:beta" | wc -c)") |"
-            fi
-          } | tee -a "$GITHUB_STEP_SUMMARY"

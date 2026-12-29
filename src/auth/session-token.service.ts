@@ -1,16 +1,11 @@
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  NotFoundException,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { SessionStore } from '@konnectere/bff-kit';
 import { SecurityAudit } from '../audit/security-audit.service.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import type { RequestMeta } from '../events/login-events.service.js';
 import type { AuthSession } from './auth-session.js';
 import { AuthService } from './auth.service.js';
+import { SessionError, sessionNotFound } from './session-error.js';
 
 /** Token del IdP de una sesión, para el proxy en modo `session-token` (refresh M2M). */
 export interface SessionTokenResult {
@@ -30,8 +25,8 @@ type Outcome = 'success' | 'failure' | 'denied';
  * refresh token del IdP (misma lógica y lock por sesión que `/session`, que persiste sin deslizar su
  * vencimiento (la actividad del usuario la desliza el shell, no un servicio). Con `SESSION_STRATEGY=jwt` la
  * escritura no llega al navegador (la cookie es el estado): el proxy cachea el token por sesión.
- * Errores sin detalles del IdP: 404 sesión inexistente/expirada, 400 sesión local, 401 sin refresh token o
- * refresh rechazado (en ese caso la sesión se destruye, igual que en `/refresh`).
+ * Errores sin detalles del IdP, con `code` estable (`SessionErrorCode`): 400 sesión local; 401 sin sesión, sin
+ * refresh token o refresh rechazado (en ese caso la sesión se destruye, igual que en `/refresh`).
  */
 @Injectable()
 export class SessionTokenService {
@@ -56,12 +51,14 @@ export class SessionTokenService {
     const stored = (await this.store.get(sid)) as AuthSession | null;
     if (!stored) {
       record('failure', { reason: 'not_found' });
-      throw new NotFoundException('Sesión inexistente o expirada');
+      throw sessionNotFound();
     }
     if (stored.authMethod !== 'oidc') {
       record('denied', { reason: 'local_session' }, stored);
-      throw new BadRequestException(
+      throw new SessionError(
+        'SESSION_WITHOUT_IDP_TOKEN',
         'La sesión es de un proveedor local: no tiene token de IdP para reenviar',
+        HttpStatus.BAD_REQUEST,
       );
     }
     const skewMs = this.config.session.tokenRefreshSkewSeconds * 1000;
@@ -72,7 +69,7 @@ export class SessionTokenService {
     }
     if (!tokens.refreshToken) {
       record('denied', { reason: 'no_refresh_token' }, stored);
-      throw new UnauthorizedException('La sesión no tiene refresh token');
+      throw new SessionError('SESSION_NO_REFRESH_TOKEN', 'La sesión no tiene refresh token');
     }
     let session: AuthSession;
     try {

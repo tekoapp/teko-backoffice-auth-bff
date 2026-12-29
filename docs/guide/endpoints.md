@@ -974,9 +974,10 @@ HTTP/1.1 204 No Content
 - **Efecto:** si al token le quedan más de `TOKEN_REFRESH_SKEW_SECONDS`, lo devuelve; si no, lo refresca con el refresh token del
   IdP y persiste la sesión (sin deslizar su vencimiento; con `jwt` no se puede persistir y el proxy cachea). Audita
   `SESSION_TOKEN_REFRESHED`.
-- **Respuesta:** `200 { accessToken, accessTokenExpiresAt }` (epoch ms) con `Cache-Control: no-store`. `400` body inválido o sesión
-  de proveedor `local`; `401` clave M2M ausente/inválida, sesión sin refresh token o refresh rechazado por el IdP (mensaje genérico;
-  la sesión se destruye); `404` sesión inexistente o expirada. Sin rate limit por IP (como todo `/internal/*`).
+- **Respuesta:** `200 { accessToken, accessTokenExpiresAt }` (epoch ms) con `Cache-Control: no-store`. Errores
+  `application/problem+json` con `code`: `400` `INVALID_REQUEST` (body) o `SESSION_WITHOUT_IDP_TOKEN` (proveedor `local`);
+  `401` `INVALID_API_KEY`, `SESSION_NOT_FOUND`, `SESSION_NO_REFRESH_TOKEN` o `SESSION_REFRESH_REJECTED` (la sesión se
+  destruye). Sin rate limit por IP (como todo `/internal/*`).
 
 ```bash
 curl -s -X POST "$AUTH/internal/session/refresh" -H "X-Api-Key: $API_KEY" \

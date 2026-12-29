@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { SessionStore, type SessionHandle } from '@konnectere/bff-kit';
 import { KeyedLock } from '../common/keyed-lock.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
@@ -7,6 +7,7 @@ import { ProviderRegistry } from '../providers/provider.registry.js';
 import { slidingExpiry, type SessionTtl } from '../session/session-policy.js';
 import { type AuthSession, toPublicSession, type PublicSession } from './auth-session.js';
 import { SessionPermissions } from './session-permissions.js';
+import { SessionError, sessionNotFound, type SessionErrorCode } from './session-error.js';
 
 function tokensChanged(before: AuthSession, after: AuthSession): boolean {
   return (
@@ -60,7 +61,10 @@ export class SessionWrites {
     session: AuthSession,
     meta: RequestMeta,
   ): Promise<AuthSession> {
-    const fail = async (reason: string): Promise<never> => {
+    const fail = async (
+      reason: string,
+      code: SessionErrorCode = 'SESSION_REFRESH_REJECTED',
+    ): Promise<never> => {
       await this.store.destroy(sid);
       this.events.record({
         subject: session.userId,
@@ -69,10 +73,10 @@ export class SessionWrites {
         method: 'oidc',
         ...meta,
       });
-      throw new UnauthorizedException(reason);
+      throw new SessionError(code, reason);
     };
     const refreshToken = session.tokens.refreshToken;
-    if (!refreshToken) return fail('Sesión sin refresh token');
+    if (!refreshToken) return fail('Sesión sin refresh token', 'SESSION_NO_REFRESH_TOKEN');
     let result;
     try {
       result = await this.registry.oidc(session.provider).refresh(refreshToken);
@@ -145,7 +149,7 @@ export class SessionWrites {
 
   private async requireStored(sid: string): Promise<AuthSession> {
     const stored = (await this.store.get(sid)) as AuthSession | null;
-    if (!stored) throw new UnauthorizedException('Sesión inexistente o expirada');
+    if (!stored) throw sessionNotFound();
     return stored;
   }
 }

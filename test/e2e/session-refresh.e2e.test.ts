@@ -179,8 +179,23 @@ describe.each(['redis', 'jwt'] as const)(
       ).toBe(true);
     });
 
-    it('404 sesión inexistente', async () => {
-      await call({ sid: randomBytes(24).toString('base64url') }).expect(404);
+    it('cada error es problem+json con un code estable según la causa', async () => {
+      const missing = await call({ sid: randomBytes(24).toString('base64url') }).expect(401);
+      expect(missing.headers['content-type']).toContain('application/problem+json');
+      expect(missing.body).toMatchObject({ status: 401, code: 'SESSION_NOT_FOUND' });
+      const noKey = await call({}, null).expect(401);
+      expect(noKey.body).toMatchObject({ code: 'INVALID_API_KEY' });
+      const wrongKey = await call({}, 'otra-clave').expect(401);
+      expect(wrongKey.body).toMatchObject({ code: 'INVALID_API_KEY' });
+      const badBody = await call({}).expect(400);
+      expect(badBody.body).toMatchObject({ code: 'INVALID_REQUEST' });
+
+      expiring();
+      const sid = await loginOidc();
+      keycloak().state.refreshError = new Error('invalid_grant');
+      const rejected = await call({ sid }).expect(401);
+      expect(rejected.body).toMatchObject({ code: 'SESSION_REFRESH_REJECTED' });
+      expect(JSON.stringify(rejected.body)).not.toContain('invalid_grant');
     });
 
     it('400 sesión de proveedor local', async () => {
@@ -191,7 +206,8 @@ describe.each(['redis', 'jwt'] as const)(
         .send({ identifier: 'lu', password: GOOD })
         .expect(200);
       const res = await call({ sid: cookieValue(login, 'knx_sid') }).expect(400);
-      expect(res.body.detail ?? res.body.title).toMatch(/local/);
+      expect(res.body.detail).toMatch(/local/);
+      expect(res.body.code).toBe('SESSION_WITHOUT_IDP_TOKEN');
     });
 
     it('401 sin refresh token cuando el access token venció', async () => {
@@ -216,7 +232,10 @@ describe.each(['redis', 'jwt'] as const)(
       expect(
         h.sink.events.some((e) => e.code === SESSION_TOKEN_REFRESHED && e.outcome === 'failure'),
       ).toBe(true);
-      if (strategy === 'redis') await call({ sid }).expect(404);
+      if (strategy === 'redis') {
+        const gone = await call({ sid }).expect(401);
+        expect(gone.body).toMatchObject({ code: 'SESSION_NOT_FOUND' });
+      }
     });
   },
 );

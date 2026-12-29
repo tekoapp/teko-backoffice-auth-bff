@@ -29,6 +29,7 @@ describe('TelemetryModule (OpenTelemetry opcional)', () => {
     expect((await request(app.getHttpServer()).get(`/${GLOBAL_PREFIX}/health`)).status).toBe(200);
   });
 
+  // La primera carga del SDK de OpenTelemetry en frío puede pasar los 20 s del resto de la suite.
   it('encendido desde el env de la app (no process.env): arranca el SDK y lo apaga con close()', async () => {
     expect(process.env.OTEL_ENABLED).toBeUndefined();
     app = await createApp({ env: testEnv(OTEL_ON), redis: new FakeRedis() });
@@ -48,5 +49,5 @@ describe('TelemetryModule (OpenTelemetry opcional)', () => {
     await app.close();
     app = undefined;
     expect(activeTelemetry()).toBeUndefined();
-  });
+  }, 60_000);
 });

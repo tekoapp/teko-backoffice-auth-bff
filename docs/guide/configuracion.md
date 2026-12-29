@@ -80,7 +80,7 @@ double-submit, y acepta **solo** el nombre de cookie CSRF que corresponde a la c
 
 Cada rechazo emite el evento de auditoría `CSRF_REJECTED` (`reason`: `origin-not-allowed`, `cross-site`,
 `same-site-not-allowed`, `no-origin-with-session` o `token`). Contrato completo: `docs/guide/cookies-y-csrf.md` de
-upstream-platform.
+konnectere-platform.
 
 ## 4. Rate limit y hashing
 
@@ -110,7 +110,7 @@ El consumidor (por ejemplo `teko-backoffice-admin-bff`) configura la clave en cl
 
 ### 5.1 Refresh del token de sesión para el BFF proxy (`session-token`)
 
-Un BFF proxy de bff-kit (`ProxyModule`, guía `bff-proxy.md` de upstream-platform §4) en modo `PROXY_AUTH_MODE=session-token`
+Un BFF proxy de bff-kit (`ProxyModule`, guía `bff-proxy.md` de konnectere-platform §4) en modo `PROXY_AUTH_MODE=session-token`
 reenvía al core el access token del IdP guardado en la sesión. auth-bff es el **único escritor** de la sesión y el único que
 conoce el secreto del IdP, así que el proxy le pide el token por M2M:
 
@@ -319,19 +319,17 @@ El seed crea los roles de ejemplo `platform-admin` (con `platform:admin` y, expl
 
 ## 9. Build args de la imagen
 
-| Build arg      | Default   | Descripción                                                                                                                                |
-| -------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `NODE_VERSION` | `24`      | Imagen base Node.                                                                                                                          |
-| `PNPM_VERSION` | `12.29.0` | pnpm del build.                                                                                                                            |
-| `MODULE_ID`    | `auth`    | Usado por el `HEALTHCHECK` (`/api/<MODULE_ID>/v1/health`).                                                                                 |
-| `WITH_FCM`     | `false`   | Instala las dependencias opcionales (hoy solo las de OpenTelemetry).                                                                       |
-| `WITH_OTEL`    | `false`   | Incluye `@opentelemetry/*` para poder arrancar con `OTEL_ENABLED=true` ([observabilidad](upstream-platform/docs/guide/observabilidad.md)). |
-
-Token para dependencias privadas (`@tekoapp/*` en GitHub Packages): `NPM_TOKEN` como secret de build (ver `implementacion.md`). No va en la imagen.
+| Build arg      | Default   | Descripción                                                                                                                                                                             |
+| -------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_VERSION` | `24`      | Imagen base Node.                                                                                                                                                                       |
+| `PNPM_VERSION` | `12.29.0` | pnpm del build.                                                                                                                                                                         |
+| `MODULE_ID`    | `auth`    | Usado por el `HEALTHCHECK` (`/api/<MODULE_ID>/v1/health`).                                                                                                                              |
+| `WITH_FCM`     | `false`   | Instala las dependencias opcionales (hoy solo las de OpenTelemetry).                                                                                                                    |
+| `WITH_OTEL`    | `false`   | Incluye `@opentelemetry/*` para poder arrancar con `OTEL_ENABLED=true` ([observabilidad](https://github.com/konnectere/konnectere-platform/blob/develop/docs/guide/observabilidad.md)). |
 
 ## 10. Auditoría (eventos, datos y logs)
 
-Auth-bff participa en las tres capas del ecosistema de auditoría (guía maestra: `upstream-platform/docs/guia/guia-implementacion.md#auditoría-eventos-datos-y-logs`) y **todo es opcional**: sin variables no depende de ningún otro servicio ni deja de arrancar. La correlación entre capas es el `traceId` (el `X-Request-Id`).
+Auth-bff participa en las tres capas del ecosistema de auditoría (guía maestra: `konnectere-platform/docs/guia/guia-implementacion.md#auditoría-eventos-datos-y-logs`) y **todo es opcional**: sin variables no depende de ningún otro servicio ni deja de arrancar. La correlación entre capas es el `traceId` (el `X-Request-Id`).
 
 | Capa       | Qué guarda aquí                                                                                 | Dónde                                                                         |
 | ---------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -394,7 +392,7 @@ El actor es `user:<id>`; en la API interna es `service:<id>` (p. ej. `service:ad
 
 ## 11. guardian como proveedor de identidad (preset `guardian`)
 
-[guardian](https://github.com/tekoapp/guardian) es el servidor de identidad del grupo. auth-bff lo trae **preconfigurado**: con `AUTH_<ID>_PRESET=guardian` solo hacen falta el issuer, el client id, el client secret y el **recurso** (`RESOURCE`). La implementación está en `src/config/provider-presets.ts`. Los nombres de claims, scopes y parámetros salen de la guía de guardian (`04a-api-publica.md`: discovery, `/oauth2/authorize`, `/oauth2/token`, «Recursos y el claim `permissions`», `/oauth2/logout`; `04b-api-administracion.md` §17: clientes OAuth, §22: recursos).
+[guardian](https://github.com/josepanz/guardian) es el servidor de identidad del grupo. auth-bff lo trae **preconfigurado**: con `AUTH_<ID>_PRESET=guardian` solo hacen falta el issuer, el client id, el client secret y el **recurso** (`RESOURCE`). La implementación está en `src/config/provider-presets.ts`. Los nombres de claims, scopes y parámetros salen de la guía de guardian (`04a-api-publica.md`: discovery, `/oauth2/authorize`, `/oauth2/token`, «Recursos y el claim `permissions`», `/oauth2/logout`; `04b-api-administracion.md` §17: clientes OAuth, §22: recursos).
 
 ```env
 AUTH_PROVIDERS=guardian,local
@@ -475,6 +473,6 @@ Todo lo demás (`LINK_BY_EMAIL`, `ROLES_CLAIM_PATH`, `TENANT_CLAIM_PATH`...) sig
 
 7. **Verificar.** Reiniciar y comprobar: `GET /api/auth/v1/providers` lista `guardian`; el login redirige a `<issuer>/oauth2/authorize` con `code_challenge` y `resource=<RESOURCE>`; tras volver, `GET /api/auth/v1/session` muestra los permisos mapeados; `POST /logout` devuelve `endSessionUrl` hacia `<issuer>/oauth2/logout`. Si el login vuelve con `401`, el motivo queda en el log `Callback guardian falló: ...` (ver troubleshooting, sección B).
 
-Alcance: el login con guardian es configuración; **administrar usuarios y roles de guardian desde admin-web no está incluido** (se administran en la consola de guardian). La auditoría de guardian en admin-bff es independiente de qué IdP se use para el login (ver la guía de admin-bff). Documentación de guardian: [`docs/guide`](https://github.com/tekoapp/guardian/tree/master/docs/guide) en https://github.com/tekoapp/guardian.
+Alcance: el login con guardian es configuración; **administrar usuarios y roles de guardian desde admin-web no está incluido** (se administran en la consola de guardian). La auditoría de guardian en admin-bff es independiente de qué IdP se use para el login (ver la guía de admin-bff). Documentación de guardian: [`docs/guide`](https://github.com/josepanz/guardian/tree/master/docs/guide) en https://github.com/josepanz/guardian.
 
 Los presets disponibles se listan en `PROVIDER_PRESETS` (`src/config/provider-presets.ts`); agregar uno es sumar un objeto con `values` (las mismas variables) y `required` (las que el preset no puede adivinar).

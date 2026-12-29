@@ -2,53 +2,45 @@
 
 Guía paso a paso: levantar en local, migrar, desplegar en Kubernetes, integrar otro BFF por M2M y agregar un endpoint.
 
-Referencias: [ADR 0013 (migraciones como Job e imagen mínima)](upstream-platform/docs/adr/0013-migraciones-como-job-e-imagen-minima.md),
-[ADR 0004 (sesión Redis, cookie, CSRF)](upstream-platform/docs/adr/0004-sesion-redis-cookie-csrf.md),
-[ADR 0009 (auth agnóstico de proveedor)](upstream-platform/docs/adr/0009-auth-agnostico-de-proveedor.md).
+Referencias: [ADR 0013 (migraciones como Job e imagen mínima)](https://github.com/konnectere/konnectere-platform/blob/develop/docs/adr/0013-migraciones-como-job-e-imagen-minima.md),
+[ADR 0004 (sesión Redis, cookie, CSRF)](https://github.com/konnectere/konnectere-platform/blob/develop/docs/adr/0004-sesion-redis-cookie-csrf.md),
+[ADR 0009 (auth agnóstico de proveedor)](https://github.com/konnectere/konnectere-platform/blob/develop/docs/adr/0009-auth-agnostico-de-proveedor.md).
 
 ---
 
 ## 1. Requisitos
 
-| Herramienta       | Versión                            | Para qué                                                                    |
-| ----------------- | ---------------------------------- | --------------------------------------------------------------------------- |
-| Node.js           | `>= 24` (`.nvmrc` = 24)            | Runtime.                                                                    |
-| pnpm              | `12.29.0` (campo `packageManager`) | **Único gestor de paquetes** del proyecto.                                  |
-| Docker Desktop    | reciente                           | Stack local y build de imagen (opcional para `pnpm dev`).                   |
-| GitHub CLI (`gh`) | autenticado                        | Token con `read:packages` para los paquetes `@tekoapp/*` (GitHub Packages). |
-
-El token nunca se escribe en el repo ni en la imagen. Se pasa por variable de entorno en el comando.
+| Herramienta    | Versión                            | Para qué                                                  |
+| -------------- | ---------------------------------- | --------------------------------------------------------- |
+| Node.js        | `>= 24` (`.nvmrc` = 24)            | Runtime.                                                  |
+| pnpm           | `12.29.0` (campo `packageManager`) | **Único gestor de paquetes** del proyecto.                |
+| Docker Desktop | reciente                           | Stack local y build de imagen (opcional para `pnpm dev`). |
 
 ---
 
 ## 2. Levantar en local
 
-### 2.1 Stack de infraestructura (Postgres, Redis, Keycloak de dev)
-
-Desde el repo hermano de plataforma:
+### 2.1 Postgres y Redis
 
 ```bash
-cd ../upstream-platform/compose
-docker compose --profile infra --profile idp up -d
+docker compose up -d
 ```
 
-Esto levanta Postgres (servicio local), Redis y el IdP de desarrollo que usa el `.env.template`.
+Levanta Postgres 18 (55433) y Redis (56380), los que usa `.env.template`. guardian (8090) se levanta aparte.
 
 ### 2.2 Dependencias y configuración
 
 ```bash
 cd teko-backoffice-auth-bff
-env "npm_config_//npm.pkg.github.com/:_authToken=$(gh auth token)" pnpm install
+pnpm install --frozen-lockfile
 cp .env.template .env        # valores de desarrollo; .env está en .gitignore
 ```
 
 Editar `.env`:
 
-- `DATABASE_URL` apuntando a una base `teko_backoffice_auth` del Postgres local.
+- `AUTH_GUARDIAN_CLIENT_SECRET` con el secreto del cliente `teko-backoffice`.
 - `LOGIN_STATE_SECRET` con 32 bytes en base64 (el de la plantilla es sólo para dev).
 - `SERVICE_API_KEYS` con el hash del consumidor de desarrollo (ver sección 5).
-
-> Si `pnpm install` pide credenciales, es el token de GitHub Packages: revisar `gh auth status`. Alternativa: `~/.npmrc` del usuario con `//npm.pkg.github.com/:_authToken=<TOKEN>`.
 
 ### 2.3 Migrar y sembrar
 
@@ -76,20 +68,21 @@ pnpm build && pnpm start
 Verificación:
 
 ```bash
-curl -s http://localhost:3001/api/auth/v1/health
-curl -s http://localhost:3001/api/auth/v1/health/ready
-curl -s http://localhost:3001/api/auth/v1/providers
+curl -s http://localhost:3201/api/auth/v1/health
+curl -s http://localhost:3201/api/auth/v1/health/ready
+curl -s http://localhost:3201/api/auth/v1/providers
 ```
 
-Swagger (con `SWAGGER_ENABLED=true`): `http://localhost:3001/api/auth/v1/docs`.
+Swagger (con `SWAGGER_ENABLED=true`): `http://localhost:3201/api/auth/v1/docs`.
 
-### 2.5 Todo en contenedor (sólo este BFF)
+### 2.5 Imagen
 
 ```bash
-NPM_TOKEN=$(gh auth token) docker compose up --build
+docker build --target migrate -t teko-backoffice-auth-bff:migrate .
+docker build -t teko-backoffice-auth-bff:dev .
 ```
 
-El `docker-compose.yml` construye el target `migrate`, corre la migración y luego levanta `auth-bff` (puerto del host `3001`, contenedor `3000`). Requiere `host.docker.internal` (en Linux, agregar `extra_hosts`).
+`docker-compose.yml` solo levanta Postgres y Redis; el BFF corre en el host.
 
 ### 2.6 Pruebas
 

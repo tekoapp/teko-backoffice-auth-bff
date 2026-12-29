@@ -26,5 +26,5 @@ Base de la API: `/api/auth/v1`. Puerto local: `3001`.
 ## Fuentes
 
 - Código: `src/auth`, `src/admin`, `src/config`, `src/providers`, `src/permissions`, `prisma/schema.prisma`.
-- Decisiones: `upstream-platform/docs/adr` (0004 sesión, 0005 permisos, 0009 auth agnóstico de proveedor, 0013 migraciones).
+- Decisiones: `konnectere-platform/docs/adr` (0004 sesión, 0005 permisos, 0009 auth agnóstico de proveedor, 0013 migraciones).
 - Contrato resumido ya existente: [`../../README.md`](../../README.md).

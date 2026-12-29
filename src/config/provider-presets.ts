@@ -16,7 +16,7 @@ export interface ProviderPreset {
 }
 
 /**
- * guardian (https://github.com/tekoapp/guardian): OIDC con Authorization Code + PKCE S256 (auth-bff siempre usa PKCE).
+ * guardian (https://github.com/josepanz/guardian): OIDC con Authorization Code + PKCE S256 (auth-bff siempre usa PKCE).
  * Los permisos viajan en el claim `permissions` del ACCESS TOKEN cuando se pide para un recurso registrado
  * (RFC 8707 `resource`): por eso el preset exige `RESOURCE`, valida el access token (firma con el JWKS del issuer,
  * `iss`, `aud` = el recurso, `exp`) y lee los permisos de ahí (`CLAIMS_TOKEN=access`). No usa `/v1/me`: ese endpoint

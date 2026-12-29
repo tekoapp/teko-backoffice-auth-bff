@@ -28,7 +28,7 @@ Referencia de **todos** los endpoints HTTP del BFF, extraída de los controllers
 Variables usadas en los ejemplos:
 
 ```bash
-export AUTH=http://localhost:3001/api/auth/v1
+export AUTH=http://localhost:3201/api/auth/v1
 export API_KEY='<API_KEY>'          # clave del consumidor M2M (su SHA-256 va en SERVICE_API_KEYS)
 export SID='<SID>'                  # valor de la cookie knx_sid
 export CSRF='<CSRF>'                # valor de la cookie knx_csrf (igual al header X-CSRF-Token)
@@ -961,7 +961,7 @@ HTTP/1.1 204 No Content
 ### 39. POST /api/auth/v1/internal/session/refresh
 
 - **Para qué:** el BFF proxy en modo `session-token` obtiene el access token del IdP de la sesión del usuario para reenviarlo al
-  core (contrato de `bff-proxy.md` §4 de upstream-platform). Guard: `@ServiceToService()` (`X-Api-Key`, sin CSRF ni cookie).
+  core (contrato de `bff-proxy.md` §4 de konnectere-platform). Guard: `@ServiceToService()` (`X-Api-Key`, sin CSRF ni cookie).
 - **Body:** `{ "sid": string }` (16 a 8192 caracteres; el valor de la cookie `knx_sid`, opaco con `redis` o JWE con `jwt`). Sin
   propiedades extra.
 - **Efecto:** si al token le quedan más de `TOKEN_REFRESH_SKEW_SECONDS`, lo devuelve; si no, lo refresca con el refresh token del
@@ -995,7 +995,7 @@ Se montan solo con `DATA_AUDIT_ENABLED=true`. Son M2M (`@Public()` + `ServiceAut
 Los valores de `password_hash` nunca aparecen (redactados). Ejemplo:
 
 ```bash
-curl -s -H "X-Api-Key: $KEY" "http://localhost:3001/api/auth/v1/internal/data-audit?table=user&limit=2"
+curl -s -H "X-Api-Key: $KEY" "http://localhost:3201/api/auth/v1/internal/data-audit?table=user&limit=2"
 ```
 
 ---

@@ -124,18 +124,16 @@ describe.each(['redis', 'jwt'] as const)('API interna de admin (sesión %s)', (s
   it('roles: CRUD y asignación de permisos', async () => {
     const p1 = (await post('/permissions', { name: 'crm:contacts.read' })).body.id as string;
     const p2 = (await post('/permissions', { name: 'crm:contacts.write' })).body.id as string;
-    const role = await post('/roles', { name: 'vendedor', permissionIds: [p1] }).expect(201);
+    const role = await post('/roles', { name: 'seller', permissionIds: [p1] }).expect(201);
     expect(role.body.permissions).toHaveLength(1);
-    await post('/roles', { name: 'vendedor' }).expect(409);
+    await post('/roles', { name: 'seller' }).expect(409);
     const id = role.body.id as string;
     await put(`/roles/${id}/permissions/${p2}`).expect(204);
     expect((await get(`/roles/${id}`)).body.permissions).toHaveLength(2);
     await del(`/roles/${id}/permissions/${p1}`).expect(204);
     const replaced = await put(`/roles/${id}/permissions`, { permissionIds: [p1, p2] }).expect(200);
     expect(replaced.body.permissions).toHaveLength(2);
-    expect((await patch(`/roles/${id}`, { description: 'Ventas' })).body.description).toBe(
-      'Ventas',
-    );
+    expect((await patch(`/roles/${id}`, { description: 'Sales' })).body.description).toBe('Sales');
     expect((await get('/roles')).body.items).toHaveLength(1);
     await get('/roles/no-es-uuid').expect(400);
     await del(`/roles/${id}`).expect(204);

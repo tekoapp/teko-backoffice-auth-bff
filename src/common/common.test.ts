@@ -151,7 +151,7 @@ describe('loadConfig', () => {
     expect(() => loadConfig(testEnv({ AUTH_LOCAL_PERMISSIONS_SOURCE: 'claims' }))).toThrow(
       'no aplica',
     );
-    expect(() => loadConfig(testEnv({ AUTH_GOOGLE_PERMISSIONS_SOURCE: 'magia' }))).toThrow(
+    expect(() => loadConfig(testEnv({ AUTH_GOOGLE_PERMISSIONS_SOURCE: 'magic' }))).toThrow(
       'desconocida',
     );
     expect(() => loadConfig(testEnv({ AUTH_AUTH0_ENDPOINT_URL: '' }))).toThrow('ENDPOINT_URL');

@@ -190,11 +190,11 @@ importers:
   .:
     dependencies:
       '@konnectere/bff-kit':
-        specifier: npm:@josepanz/konnectere-bff-kit@^1.16.0
-        version: '@josepanz/konnectere-bff-kit@1.16.0(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@12.6.3)(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)'
+        specifier: npm:@konnectere/konnectere-bff-kit@^1.16.0
+        version: '@konnectere/konnectere-bff-kit@1.16.0(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@12.6.3)(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)'
       '@konnectere/contracts':
-        specifier: npm:@josepanz/konnectere-contracts@^1.15.0
-        version: '@josepanz/konnectere-contracts@1.16.0(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))'
+        specifier: npm:@konnectere/konnectere-contracts@^1.16.0
+        version: '@konnectere/konnectere-contracts@1.16.0(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))'
       '@nestjs/common':
         specifier: 12.6.3
         version: 12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)
@@ -260,17 +260,17 @@ importers:
         specifier: 21.3.0
         version: 21.3.0(conventional-commits-filter@6.0.1)(conventional-commits-parser@7.1.6)(typescript@7.0.2)
       '@konnectere/commitlint-config':
-        specifier: npm:@josepanz/konnectere-commitlint-config@^1.5.0
-        version: '@josepanz/konnectere-commitlint-config@1.16.0'
+        specifier: npm:@konnectere/konnectere-commitlint-config@^1.16.0
+        version: '@konnectere/konnectere-commitlint-config@1.16.0'
       '@konnectere/eslint-config':
-        specifier: npm:@josepanz/konnectere-eslint-config@^1.5.0
-        version: '@josepanz/konnectere-eslint-config@1.16.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)'
+        specifier: npm:@konnectere/konnectere-eslint-config@^1.16.0
+        version: '@konnectere/konnectere-eslint-config@1.16.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)'
       '@konnectere/prettier-config':
-        specifier: npm:@josepanz/konnectere-prettier-config@^1.5.0
-        version: '@josepanz/konnectere-prettier-config@1.16.0'
+        specifier: npm:@konnectere/konnectere-prettier-config@^1.16.0
+        version: '@konnectere/konnectere-prettier-config@1.16.0'
       '@konnectere/tsconfig':
-        specifier: npm:@josepanz/konnectere-tsconfig@^1.5.0
-        version: '@josepanz/konnectere-tsconfig@1.16.0'
+        specifier: npm:@konnectere/konnectere-tsconfig@^1.16.0
+        version: '@konnectere/konnectere-tsconfig@1.16.0'
       '@nestjs/testing':
         specifier: 12.6.3
         version: 12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@12.6.3)(@nestjs/platform-express@12.6.3)
@@ -649,34 +649,6 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.9':
     resolution: {integrity: sha512-uXuV6TxU6czn7KUFnzIMwFCv4WJjOQWFViuBHIagewb5IVG4wvziEE6PIecZ68onEFrvfIRFoI1CqsQrKnC3tA==}
 
-  '@josepanz/konnectere-bff-kit@1.16.0':
-    resolution: {integrity: sha512-+trYIV3y0UdUpB0pHdNe8ET8kx/JrUGRjUoanZemNzmqnKufZav6InDdct/3qUvkv1JlUcHBdembdhkpxJkgHQ==}
-    hasBin: true
-    peerDependencies:
-      '@nestjs/common': ^12.6.0
-      '@nestjs/core': ^12.6.0
-      reflect-metadata: ^0.2.2
-      rxjs: ^7.8.0
-
-  '@josepanz/konnectere-commitlint-config@1.16.0':
-    resolution: {integrity: sha512-OhlqBthWPKtMRQzx9K6SLPwEr+nNqdCZO5+1NLkfF7CbYUw+Bdlsw+cT4gPvc2b5yVqwOUV17F+UnfllplTDtw==}
-
-  '@josepanz/konnectere-contracts@1.16.0':
-    resolution: {integrity: sha512-ZXJjyu3c1mcXCZ0viyf1hLYHzu6LIiqvSZGEWxxIHhxUhdd6bTnUvpB84myaJa/GpYGM1D38dGKiJROd3t/E9g==}
-    peerDependencies:
-      react-router: ^8.5.0
-
-  '@josepanz/konnectere-eslint-config@1.16.0':
-    resolution: {integrity: sha512-L9pEp79l+Zit2ucLolZOH8h/1JwYiIzQsfiZpgQi8uVkmbgU5VzqQSKlcNXMmRUBno9i03Tjvx38Dho516uZeQ==}
-    peerDependencies:
-      eslint: ^10.0.0
-
-  '@josepanz/konnectere-prettier-config@1.16.0':
-    resolution: {integrity: sha512-PSOZ6w7+/ngoOuEdAAsW+myzGJZXZSPMJJ/I+HwvPpTSeszSUjJgm8LpP+/6ybq55J0vEzoPIJfM1WlELbzMmg==}
-
-  '@josepanz/konnectere-tsconfig@1.16.0':
-    resolution: {integrity: sha512-lKzEf1b/6snRGL64PWuRrfOEiZyk4/PVK4oWNwvYf+oFOFtj+wwVqmVfztrOr1uIee2UuYA9rAxJf+FXVZsXrA==}
-
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
 
@@ -704,6 +676,34 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@konnectere/konnectere-bff-kit@1.16.0':
+    resolution: {integrity: sha512-n6qfcubeaOeXjLBX7M7z4nlDbmY1zHAFsPj3OPqlMvvF6a8CMrpS4v8IvIcavOFsTz+uljontfK+dY11yhf0XA==}
+    hasBin: true
+    peerDependencies:
+      '@nestjs/common': ^12.6.0
+      '@nestjs/core': ^12.6.0
+      reflect-metadata: ^0.2.2
+      rxjs: ^7.8.0
+
+  '@konnectere/konnectere-commitlint-config@1.16.0':
+    resolution: {integrity: sha512-wS7NmlJluQ/GxvDFiYpqD9OjqeRB4q+7F2T5+pPL9eTF0iOcSnaKU9Mj3BhjSgkx8aA7e+p/zc5kPVjYH2I3HA==}
+
+  '@konnectere/konnectere-contracts@1.16.0':
+    resolution: {integrity: sha512-KGbUljIDKLqTQqmG/VZ7t2Ulg2XLYejnVybvPuGGldkBv+CVoXlvjRyUF4+OFSo9eBRXzXiBfwlJJ34tCLZhjg==}
+    peerDependencies:
+      react-router: ^8.5.0
+
+  '@konnectere/konnectere-eslint-config@1.16.0':
+    resolution: {integrity: sha512-mQz8dBHgx/FkkVJxxON/UTvepOUBJxi2DOLc5IpklYOCjSzU2HaY/rn1T9k6e2230aIwfGIcjOGShz8XGVcS9w==}
+    peerDependencies:
+      eslint: ^10.0.0
+
+  '@konnectere/konnectere-prettier-config@1.16.0':
+    resolution: {integrity: sha512-KGhzQ937sigg//msFZJtnqpQCKKZs334bjsFGW2YXkbMcGd+WD7F7bVe6DBussQPLMj+Uvc7Jggyck5ZZC3gOw==}
+
+  '@konnectere/konnectere-tsconfig@1.16.0':
+    resolution: {integrity: sha512-KsRlaY+5aB+Iqxlbi7GCo6MzoRDnmm3h+JuVLwp2EYdnkY+CGERmqTYpn3oOfekvYkRjhjfI7oSfsrnAq+Hgig==}
 
   '@lukeed/csprng@1.1.0':
     resolution: {integrity: sha512-Z7C/xXCiGWsg0KuKsHTKJxbWhpI3Vs5GwLfOean7MGyVFGqdRgBbAjOCh6u4bbjPc/8MJ2pZmK/0DLdCbivLDA==}
@@ -4937,45 +4937,6 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.9': {}
 
-  '@josepanz/konnectere-bff-kit@1.16.0(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@12.6.3)(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)':
-    dependencies:
-      '@josepanz/konnectere-contracts': 1.16.0(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
-      '@nestjs/common': 12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)
-      '@nestjs/core': 12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/platform-express@12.6.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      ioredis: 6.1.1(supports-color@8.1.1)
-      jose: 6.3.1
-      reflect-metadata: 0.2.2
-      rxjs: 7.8.2
-    transitivePeerDependencies:
-      - react-router
-      - supports-color
-
-  '@josepanz/konnectere-commitlint-config@1.16.0':
-    dependencies:
-      '@commitlint/config-conventional': 21.3.0
-
-  '@josepanz/konnectere-contracts@1.16.0(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
-    dependencies:
-      react-router: 8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      zod: 4.6.7
-
-  '@josepanz/konnectere-eslint-config@1.16.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)':
-    dependencies:
-      '@eslint/js': 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))
-      eslint: 10.17.0(jiti@2.7.0)(supports-color@8.1.1)
-      eslint-plugin-react-hooks: 7.1.1(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
-      eslint-plugin-sonarjs: 4.2.3(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))
-      globals: 17.15.0
-      typescript: 6.0.3
-      typescript-eslint: 8.75.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
-    transitivePeerDependencies:
-      - '@typescript/native'
-      - supports-color
-
-  '@josepanz/konnectere-prettier-config@1.16.0': {}
-
-  '@josepanz/konnectere-tsconfig@1.16.0': {}
-
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -5005,6 +4966,45 @@ snapshots:
       keyv: 5.6.0
 
   '@keyv/serialize@1.1.1': {}
+
+  '@konnectere/konnectere-bff-kit@1.16.0(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/core@12.6.3)(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)':
+    dependencies:
+      '@konnectere/konnectere-contracts': 1.16.0(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+      '@nestjs/common': 12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1)
+      '@nestjs/core': 12.6.3(@nestjs/common@12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@8.1.1))(@nestjs/platform-express@12.6.3)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      ioredis: 6.1.1(supports-color@8.1.1)
+      jose: 6.3.1
+      reflect-metadata: 0.2.2
+      rxjs: 7.8.2
+    transitivePeerDependencies:
+      - react-router
+      - supports-color
+
+  '@konnectere/konnectere-commitlint-config@1.16.0':
+    dependencies:
+      '@commitlint/config-conventional': 21.3.0
+
+  '@konnectere/konnectere-contracts@1.16.0(react-router@8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
+    dependencies:
+      react-router: 8.5.5(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      zod: 4.6.7
+
+  '@konnectere/konnectere-eslint-config@1.16.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)':
+    dependencies:
+      '@eslint/js': 10.0.1(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))
+      eslint: 10.17.0(jiti@2.7.0)(supports-color@8.1.1)
+      eslint-plugin-react-hooks: 7.1.1(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)
+      eslint-plugin-sonarjs: 4.2.3(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))
+      globals: 17.15.0
+      typescript: 6.0.3
+      typescript-eslint: 8.75.0(eslint@10.17.0(jiti@2.7.0)(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@typescript/native'
+      - supports-color
+
+  '@konnectere/konnectere-prettier-config@1.16.0': {}
+
+  '@konnectere/konnectere-tsconfig@1.16.0': {}
 
   '@lukeed/csprng@1.1.0': {}
 

@@ -9,6 +9,7 @@ import {
   Req,
   Res,
   UnauthorizedException,
+  UseFilters,
   UseGuards,
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -41,6 +42,8 @@ import type { AuthSession } from './auth-session.js';
 import { DEVICE_COOKIE_MAX_AGE_SECONDS, resolveDeviceId } from '../security/device.js';
 import { forgotBody, localLoginBody, resetBody, returnToQuery } from './auth.dto.js';
 import { AuthService } from './auth.service.js';
+import { isProviderUnavailable } from './login-error.js';
+import { LoginRedirectFilter } from './login-redirect.filter.js';
 
 export function metaOf(req: Request): RequestMeta {
   return {
@@ -104,13 +107,26 @@ export class AuthController {
     @Res() res: Response,
   ): Promise<void> {
     const { returnTo } = parseOrBadRequest(returnToQuery, query);
-    const { redirectUrl, stateCookie } = await this.auth.beginOidcLogin(providerId, returnTo);
-    setLoginStateCookie(res, stateCookie, this.config.cookies);
+    const { redirectUrl, stateCookie } = await this.auth
+      .beginOidcLogin(providerId, returnTo)
+      .catch((error: unknown) => {
+        if (!isProviderUnavailable(error)) throw error;
+        // El navegador llega acá solo (login automático): sin IdP también vuelve a la pantalla de login.
+        return {
+          redirectUrl: `${this.config.appBaseUrl}/auth/login?error=provider_unavailable`,
+          stateCookie: undefined,
+        };
+      });
+    if (stateCookie) setLoginStateCookie(res, stateCookie, this.config.cookies);
     res.redirect(302, redirectUrl);
   }
 
   @Get('callback/:providerId')
-  @ApiOperation({ summary: 'Callback OIDC: crea la sesión, setea cookies y redirige a returnTo' })
+  @UseFilters(LoginRedirectFilter)
+  @ApiOperation({
+    summary:
+      'Callback OIDC: crea la sesión, setea cookies y redirige a returnTo; ante un error redirige a /auth/login?error=',
+  })
   async callback(
     @Param('providerId') providerId: string,
     @Req() req: Request,

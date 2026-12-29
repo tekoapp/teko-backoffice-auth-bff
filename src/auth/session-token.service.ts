@@ -27,7 +27,7 @@ type Outcome = 'success' | 'failure' | 'denied';
 /**
  * Refresh M2M del token de sesión para el proxy en modo `session-token` (`POST /internal/session/refresh`).
  * Devuelve el access token vigente; si venció o vence dentro de `TOKEN_REFRESH_SKEW_SECONDS` lo refresca con el
- * refresh token del IdP (misma lógica y deduplicación que `/session`) y persiste la sesión sin deslizar su
+ * refresh token del IdP (misma lógica y lock por sesión que `/session`, que persiste sin deslizar su
  * vencimiento (la actividad del usuario la desliza el shell, no un servicio). Con `SESSION_STRATEGY=jwt` la
  * escritura no llega al navegador (la cookie es el estado): el proxy cachea el token por sesión.
  * Errores sin detalles del IdP: 404 sesión inexistente/expirada, 400 sesión local, 401 sin refresh token o
@@ -81,7 +81,6 @@ export class SessionTokenService {
       record('failure', { reason: 'refresh_failed' }, stored);
       throw error;
     }
-    await this.store.touch(sid, session);
     record('success', { refreshed: true }, session);
     return {
       accessToken: session.tokens.accessToken,

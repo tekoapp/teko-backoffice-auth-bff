@@ -115,7 +115,8 @@ describe('preset guardian de punta a punta (IdP falso)', () => {
     );
     app = booted.app;
     const { callback } = await login(app);
-    expect(callback.status).toBe(401);
+    expect(callback.status).toBe(302);
+    expect(callback.headers.location).toBe('http://localhost:5173/auth/login?error=login_failed');
     const setCookie = (callback.headers['set-cookie'] as unknown as string[] | undefined) ?? [];
     expect(setCookie.some((c) => c.startsWith('knx_sid=') && !c.startsWith('knx_sid=;'))).toBe(
       false,

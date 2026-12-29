@@ -17,3 +17,9 @@ Generado por `pnpm knx:new` (modo consume). Se cambia con `pnpm knx:config <clav
 
 Ejemplos: `pnpm knx:config identity.providers local,guardian`, `pnpm knx:config bffs.crm-bff.m2m.mode client-credentials`,
 `pnpm knx:config deploy k8s,allinone`, `pnpm knx:config cookie.prefix acme`.
+
+## Sesión y login con guardian (2026-12-29)
+
+- Las escrituras de una sesión (refresh, deslizamiento, logout) se serializan por `sid` en memoria: una sola réplica.
+- El método de autenticación del cliente y `acr_values` son variables por proveedor, sin fijarlos en el preset.
+- El callback y el login automático informan errores con un código en la URL; el detalle queda en el log.

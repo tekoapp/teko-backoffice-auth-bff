@@ -35,10 +35,16 @@ Verificación: `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test &&
 - Solo el proveedor `guardian` (preset); recurso/audiencia `urn:tekoapp:admin`; cliente `teko-backoffice` con
   redirect `http://localhost:5173/api/auth/v1/callback/guardian` y MFA obligatorio en guardian.
 - `PERMISSIONS_MAP` traduce `recurso:accion` a `teko:recurso.accion`; `admin:all` es `platform:admin`.
-- **Autenticación del cliente en el token endpoint: `client_secret_post`.** `openid-client` 6 usa ese método por defecto
-  cuando `client.discovery()` recibe un secreto y no se pasa `clientAuthentication` (así lo hace
-  `src/providers/oidc.port.ts`). En guardian el cliente debe tener `tokenEndpointAuthMethod: client_secret_post`. Para
-  dejarlo explícito se pasa `client.ClientSecretPost(secret)` como cuarto argumento de `discovery`.
+- **Autenticación del cliente en el token endpoint: `AUTH_GUARDIAN_CLIENT_AUTH_METHOD=client_secret_post`**; en
+  guardian el cliente debe tener el mismo `tokenEndpointAuthMethod`. Sin la variable se usa ese método igual.
+- `AUTH_GUARDIAN_ACR_VALUES=urn:guardian:acr:2` pide segundo factor en la autorización.
+- Un error del callback vuelve a `/auth/login?error=<código>` (`invalid_state`, `access_denied`, `forbidden`,
+  `rate_limited`, `login_failed`, `provider_unavailable`).
+- El logout vuelve a `POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
+- Si el IdP no responde durante un refresh: `503 IDP_UNAVAILABLE` y la sesión se conserva; solo un rechazo explícito
+  (`invalid_grant`) la destruye.
+- El nombre del staff sale del id token o de `userinfo` (scope `profile`); sin nombre se muestra el correo.
+- Refresh, deslizamiento y logout de una sesión van de a uno (en memoria): **una sola réplica**.
 - M2M: core-bff pide el access token en `POST /api/auth/v1/internal/session/refresh` con `X-Api-Key` (hash en
   `SERVICE_API_KEYS`).
 

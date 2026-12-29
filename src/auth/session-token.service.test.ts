@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import type { SessionStore } from '@konnectere/bff-kit';
 import { describe, expect, it, vi } from 'vitest';
 import type { SecurityAudit } from '../audit/security-audit.service.js';
@@ -45,7 +45,7 @@ function setup(stored: AuthSession | null, refresh?: () => Promise<AuthSession>)
 }
 
 describe('SessionTokenService', () => {
-  it('vence dentro del skew: refresca, persiste sin deslizar y audita sin el token', async () => {
+  it('vence dentro del skew: delega el refresh (que persiste) y audita sin el token', async () => {
     const current = session();
     const refreshed = session({
       tokens: { accessToken: 'new', refreshToken: 'r2', accessTokenExpiresAt: 9e12 },
@@ -53,7 +53,8 @@ describe('SessionTokenService', () => {
     const { service, store, audit } = setup(current, async () => refreshed);
     const result = await service.forService('sid-0123456789abcdef', 'acme-bff', { ip: '10.0.0.1' });
     expect(result).toEqual({ accessToken: 'new', accessTokenExpiresAt: 9e12 });
-    expect(store.touch).toHaveBeenCalledWith('sid-0123456789abcdef', refreshed);
+    // Persiste AuthService dentro del lock de la sesión: este servicio no escribe.
+    expect(store.touch).not.toHaveBeenCalled();
     expect(audit.emit).toHaveBeenCalledWith(
       expect.objectContaining({
         code: SESSION_TOKEN_REFRESHED,
@@ -76,20 +77,20 @@ describe('SessionTokenService', () => {
     expect(store.touch).not.toHaveBeenCalled();
   });
 
-  it('errores: 404 sin sesión, 400 local, 401 sin refresh token o con refresh rechazado', async () => {
-    await expect(setup(null).service.forService('x', 'a', {})).rejects.toBeInstanceOf(
-      NotFoundException,
-    );
+  it('errores con code: sin sesión, local, 401 sin refresh token o con refresh rechazado', async () => {
+    await expect(setup(null).service.forService('x', 'a', {})).rejects.toMatchObject({
+      code: 'SESSION_NOT_FOUND',
+    });
     await expect(
       setup(session({ authMethod: 'local' })).service.forService('x', 'a', {}),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'SESSION_WITHOUT_IDP_TOKEN' });
     await expect(
       setup(session({ tokens: { accessToken: 'a', accessTokenExpiresAt: 0 } })).service.forService(
         'x',
         'a',
         {},
       ),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    ).rejects.toMatchObject({ code: 'SESSION_NO_REFRESH_TOKEN' });
     const rejected = setup(session(), async () => {
       throw new UnauthorizedException('No se pudo refrescar la sesión');
     });

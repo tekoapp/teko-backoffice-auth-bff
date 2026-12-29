@@ -10,6 +10,7 @@ import {
   resourceParameters,
   type OidcPort,
 } from './oidc.port.js';
+import { isRefreshRejected } from './refresh-rejection.js';
 
 const API = 'https://api.acme.test';
 const BILLING = 'urn:acme:billing';
@@ -39,6 +40,7 @@ describe('OpenIdClientPort contra un IdP falso', () => {
   let privateKey: Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
   let jwk: JWK;
   const tokenRequests: URLSearchParams[] = [];
+  const tokenAuthHeaders: (string | undefined)[] = [];
   let nextAccessToken = '';
   let port: OidcPort;
   let cfg: OidcProviderConfig;
@@ -74,6 +76,7 @@ describe('OpenIdClientPort contra un IdP falso', () => {
             issuer,
             authorization_endpoint: `${issuer}/oauth2/authorize`,
             token_endpoint: `${issuer}/oauth2/token`,
+            userinfo_endpoint: `${issuer}/userinfo`,
             jwks_uri: `${issuer}/jwks`,
             response_types_supported: ['code'],
             subject_types_supported: ['public'],
@@ -81,9 +84,15 @@ describe('OpenIdClientPort contra un IdP falso', () => {
           });
         }
         if (req.url === '/jwks') return json(200, { keys: [jwk] });
+        if (req.url === '/userinfo') return json(200, { sub: 'usr_1', name: 'Ana Staff' });
         if (req.url === '/oauth2/token' && req.method === 'POST') {
           const form = new URLSearchParams(await body(req));
           tokenRequests.push(form);
+          tokenAuthHeaders.push(req.headers.authorization);
+          if (form.get('refresh_token') === 'revocado') {
+            return json(400, { error: 'invalid_grant' });
+          }
+          if (form.get('refresh_token') === 'idp-caido') return json(503, {});
           const idToken =
             form.get('grant_type') === 'authorization_code'
               ? await sign({ sub: 'usr_1', nonce: 'n-1', email: 'ana@acme.test' }, 'cl_acme')
@@ -154,6 +163,44 @@ describe('OpenIdClientPort contra un IdP falso', () => {
     expect(refresh.get('grant_type')).toBe('refresh_token');
     expect(refresh.get('refresh_token')).toBe('grt1_prev');
     expect(refresh.getAll('resource')).toEqual([API, BILLING]);
+  });
+
+  it.each([
+    ['client_secret_post', false],
+    ['client_secret_basic', true],
+  ] as const)('autentica el cliente en /token con %s', async (method, basic) => {
+    // Arrange
+    nextAccessToken = await sign({ sub: 'usr_1' }, [API, issuer]);
+    const configured = new OpenIdClientPortFactory().create({ ...cfg, clientAuthMethod: method });
+
+    // Act
+    await configured.refresh('grt1_prev');
+
+    // Assert
+    const form = tokenRequests.at(-1) as URLSearchParams;
+    expect(tokenAuthHeaders.at(-1)?.startsWith('Basic ') ?? false).toBe(basic);
+    expect(form.get('client_secret')).toBe(basic ? null : 'secret');
+  });
+
+  it('manda acr_values en la autorización solo cuando se configura', async () => {
+    const base = { redirectUri: cfg.redirectUri, scope: cfg.scopes };
+
+    const without = await port.createAuthorization(base);
+    const withAcr = await port.createAuthorization({ ...base, acrValues: 'urn:guardian:acr:2' });
+
+    expect(without.url.searchParams.has('acr_values')).toBe(false);
+    expect(withAcr.url.searchParams.get('acr_values')).toBe('urn:guardian:acr:2');
+  });
+
+  it('distingue el rechazo del IdP de un IdP que no responde bien', async () => {
+    const failure = (token: string) => port.refresh(token).catch((error: unknown) => error);
+
+    expect(isRefreshRejected(await failure('revocado'))).toBe(true);
+    expect(isRefreshRejected(await failure('idp-caido'))).toBe(false);
+  });
+
+  it('lee userinfo del sujeto con el access token', async () => {
+    await expect(port.userInfo('at', 'usr_1')).resolves.toMatchObject({ name: 'Ana Staff' });
   });
 
   it('verifica el access token con el JWKS del discovery', async () => {

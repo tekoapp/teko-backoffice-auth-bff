@@ -14,6 +14,7 @@ import {
   FakeRedis,
   InMemoryAuthRepository,
   fakeJwt,
+  rejectedByIdp,
 } from '../support/fakes.js';
 
 const B = '/api/auth/v1';
@@ -203,7 +204,7 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
     expect(out.status).toBe(200);
     expect(out.body.endSessionUrl).toContain('id_token_hint=id-token-1');
     expect(out.body.endSessionUrl).toContain(
-      'post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A5173%2F',
+      'post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A5173%2Fauth%2Flogged-out',
     );
     const cleared = (out.headers['set-cookie'] as unknown as string[]).join('\n');
     expect(cleared).toMatch(/knx_sid=;/);
@@ -243,36 +244,38 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
     }
   });
 
-  it('callback: estado inválido, sin cookie, error del IdP, intercambio fallido y estado de otro proveedor', async () => {
+  it('callback: cada error redirige al login con un código, sin JSON ni sesión', async () => {
     const start = await http.get(`${B}/login/keycloak`);
     const jar: Jar = {};
     collect(start, jar);
     const state = new URL(start.headers.location as string).searchParams.get('state') as string;
-    await http.get(`${B}/callback/keycloak`).query({ code: 'x', state }).expect(401); // sin cookie
-    await http
-      .get(`${B}/callback/keycloak`)
-      .query({ code: 'x', state: 'otro' })
-      .set('Cookie', cookie(jar))
-      .expect(401);
-    await http
-      .get(`${B}/callback/keycloak`)
-      .query({ error: 'access_denied', state })
-      .set('Cookie', cookie(jar))
-      .expect(401);
-    await http
-      .get(`${B}/callback/auth0`)
-      .query({ code: 'x', state })
-      .set('Cookie', cookie(jar))
-      .expect(401);
-    h.ports.ports.get('keycloak')!.state.exchangeError = new Error('invalid_grant');
-    const res = await http
-      .get(`${B}/callback/keycloak`)
-      .query({ code: 'x', state })
-      .set('Cookie', cookie(jar));
-    expect(res.status).toBe(401);
-    expect(JSON.stringify(res.body)).not.toContain('invalid_grant');
+    const callback = async (provider: string, query: object, cookies = cookie(jar)) => {
+      const res = await http
+        .get(`${B}/callback/${provider}`)
+        .query(query)
+        .set('Cookie', cookies)
+        .expect(302);
+      return res.headers.location as string;
+    };
+    const login = (code: string) => `${ORIGIN}/auth/login?error=${code}`;
+    const port = h.ports.ports.get('keycloak')!;
+
+    expect(await callback('keycloak', { code: 'x', state }, '')).toBe(login('invalid_state'));
+    expect(await callback('keycloak', { code: 'x', state: 'otro' })).toBe(login('invalid_state'));
+    expect(await callback('keycloak', { error: 'access_denied', state })).toBe(
+      login('access_denied'),
+    );
+    expect(await callback('keycloak', { error: 'temporarily_unavailable', state })).toBe(
+      login('provider_unavailable'),
+    );
+    expect(await callback('auth0', { code: 'x', state })).toBe(login('invalid_state'));
+    port.state.exchangeError = new Error('invalid_grant');
+    expect(await callback('keycloak', { code: 'x', state })).toBe(login('login_failed'));
+    port.state.exchangeError = new TypeError('fetch failed');
+    expect(await callback('keycloak', { code: 'x', state })).toBe(login('provider_unavailable'));
     await new Promise((r) => setTimeout(r));
     expect(h.repo.events.every((e) => e.type === 'LOGIN_FAILED')).toBe(true);
+    if (strategy === 'redis') expect(h.redis.sessionKeys()).toHaveLength(0);
   });
 
   it('refresh transparente en /session cuando el access token está por vencer', async () => {
@@ -307,7 +310,7 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
       .expect(200);
     expect(ok.body.userId).toBeDefined();
     collect(ok, jar);
-    h.ports.ports.get('keycloak')!.state.refreshError = new Error('invalid_grant');
+    h.ports.ports.get('keycloak')!.state.refreshError = rejectedByIdp();
     await http
       .post(`${B}/refresh`)
       .set('Cookie', cookie(jar))
@@ -535,7 +538,8 @@ describe('auth-bff e2e: rate limit, cabeceras y X-Request-Id', () => {
       .get(`${B}/callback/auth0`)
       .query({ code: 'x', state })
       .set('Cookie', cookie(jar));
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe(`${ORIGIN}/auth/login?error=login_failed`);
     expect(h.redis.sessionKeys()).toHaveLength(0);
     await h.app.close();
   });

@@ -34,6 +34,7 @@ import { AuthService } from './auth/auth.service.js';
 import { InternalSessionController } from './auth/internal-session.controller.js';
 import { SessionTokenService } from './auth/session-token.service.js';
 import { SessionPermissions } from './auth/session-permissions.js';
+import { SessionWrites } from './auth/session-writes.service.js';
 import { IdentityService } from './auth/identity.service.js';
 import { LoginStateService } from './auth/login-state.service.js';
 import { APP_CONFIG, type AppConfig, loadConfig } from './config/app-config.js';
@@ -61,6 +62,9 @@ export interface AppModuleOptions {
   /** Cliente Redis ya creado (tests); si falta se crea desde `REDIS_URL`. */
   redis?: RedisLike;
 }
+
+/** Ciclo de vida de la sesión: permisos, escrituras serializadas y casos de uso. */
+const SESSION_PROVIDERS = [SessionPermissions, SessionWrites, AuthService, SessionTokenService];
 
 @Module({})
 export class AppModule implements NestModule {
@@ -137,9 +141,7 @@ export class AppModule implements NestModule {
         PermissionsService,
         IdentityService,
         LoginEventsService,
-        SessionPermissions,
-        AuthService,
-        SessionTokenService,
+        ...SESSION_PROVIDERS,
         SessionRevoker,
         AdminService,
       ],

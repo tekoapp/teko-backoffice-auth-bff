@@ -24,7 +24,16 @@ describe('.env.template', () => {
       issuer: 'http://localhost:8090',
       clientId: 'teko-backoffice',
       resource: ['urn:tekoapp:admin'],
+      clientAuthMethod: 'client_secret_post',
+      acrValues: 'urn:guardian:acr:2',
     });
+  });
+
+  it('vuelve a /auth/logged-out tras el logout, también sin POST_LOGOUT_REDIRECT_URI', () => {
+    const { POST_LOGOUT_REDIRECT_URI, ...env } = template() as Record<string, string>;
+
+    expect(POST_LOGOUT_REDIRECT_URI).toBe('http://localhost:5173/auth/logged-out');
+    expect(loadConfig(env).postLogoutRedirectUri).toBe('http://localhost:5173/auth/logged-out');
   });
 
   it('traduce los permisos de guardian a los permisos de la UI', () => {

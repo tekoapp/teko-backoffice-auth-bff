@@ -27,12 +27,15 @@ export interface OidcPort {
     scope: string;
     /** Indicadores de recurso (RFC 8707); se envían como `resource` repetido. */
     resource?: readonly string[];
+    acrValues?: string;
   }): Promise<OidcAuthorization>;
   exchange(
     callbackUrl: URL,
     checks: { codeVerifier: string; state: string; nonce: string },
   ): Promise<OidcTokenSet>;
   refresh(refreshToken: string): Promise<OidcTokenSet>;
+  /** Claims de `userinfo` del sujeto; vacío si el IdP no publica el endpoint. */
+  userInfo(accessToken: string, subject: string): Promise<Record<string, unknown>>;
   /**
    * Verifica el access token (firma con el JWKS del issuer, `iss`, `aud` = `accessTokenAudience`, `exp`) y devuelve
    * sus claims. Lanza `AccessTokenError` si es opaco o inválido.
@@ -63,6 +66,7 @@ export function authorizationParameters(input: {
   state: string;
   nonce: string;
   resource?: readonly string[] | undefined;
+  acrValues?: string | undefined;
 }): URLSearchParams {
   const params = new URLSearchParams({
     redirect_uri: input.redirectUri,
@@ -72,8 +76,20 @@ export function authorizationParameters(input: {
     state: input.state,
     nonce: input.nonce,
   });
+  if (input.acrValues) params.set('acr_values', input.acrValues);
   for (const [key, value] of resourceParameters(input.resource)) params.append(key, value);
   return params;
+}
+
+/** `undefined` = el default de openid-client (`client_secret_post` con secreto, o cliente público). */
+function clientAuthentication(cfg: OidcProviderConfig): client.ClientAuth | undefined {
+  if (cfg.clientAuthMethod === 'none') return client.None();
+  if (cfg.clientAuthMethod === 'client_secret_basic') {
+    return client.ClientSecretBasic(cfg.clientSecret);
+  }
+  return cfg.clientAuthMethod === 'client_secret_post'
+    ? client.ClientSecretPost(cfg.clientSecret)
+    : undefined;
 }
 
 export abstract class OidcPortFactory {
@@ -92,7 +108,7 @@ class OpenIdClientPort implements OidcPort {
         new URL(this.cfg.issuer),
         this.cfg.clientId,
         this.cfg.clientSecret,
-        undefined,
+        clientAuthentication(this.cfg),
         this.cfg.allowInsecure ? { execute: [client.allowInsecureRequests] } : undefined,
       )
       .catch((error: unknown) => {
@@ -110,6 +126,7 @@ class OpenIdClientPort implements OidcPort {
     redirectUri: string;
     scope: string;
     resource?: readonly string[];
+    acrValues?: string;
   }): Promise<OidcAuthorization> {
     const config = await this.discover();
     const codeVerifier = client.randomPKCECodeVerifier();
@@ -124,6 +141,7 @@ class OpenIdClientPort implements OidcPort {
         state,
         nonce,
         resource: params.resource,
+        acrValues: params.acrValues,
       }),
     );
     return { url, state, nonce, codeVerifier };
@@ -153,6 +171,12 @@ class OpenIdClientPort implements OidcPort {
     return toTokenSet(
       await client.refreshTokenGrant(config, refreshToken, resourceParameters(this.cfg.resource)),
     );
+  }
+
+  async userInfo(accessToken: string, subject: string): Promise<Record<string, unknown>> {
+    const config = await this.discover();
+    if (!config.serverMetadata().userinfo_endpoint) return {};
+    return { ...(await client.fetchUserInfo(config, accessToken, subject)) };
   }
 
   async verifyAccessToken(accessToken: string): Promise<Record<string, unknown>> {

@@ -125,11 +125,18 @@ X-Service-Version: 1.2.0
 - **Efectos:** canjea el código, valida `state` y `nonce`, resuelve el usuario interno (vincula por email verificado sólo si `LINK_BY_EMAIL=true`), resuelve permisos, **rota** el `sid` (anti fixation), setea `knx_sid` y `knx_csrf`, registra `LOGIN` y redirige.
 - **Respuestas:**
   - `302` a `returnTo` con `Set-Cookie: knx_sid=...; HttpOnly`, `Set-Cookie: knx_csrf=...` (legible).
-  - `401` `Estado de login inválido o expirado` (sin cookie, `state` no coincide o proveedor distinto).
-  - `401` `El proveedor rechazó el login (<error>)`.
-  - `401` `No se pudo completar el login` (fallo del intercambio o validación del id_token).
-  - `401` `No se pudieron resolver los permisos`.
-  - `403` `Usuario deshabilitado` cuando la identidad resuelve a una cuenta deshabilitada (`IdentityService.assertActive`).
+  - Ante un error también responde `302`, a `${APP_BASE_URL}/auth/login?error=<código>` (sin JSON ni sesión):
+
+    | Código                 | Cuándo                                                                    |
+    | ---------------------- | ------------------------------------------------------------------------- |
+    | `invalid_state`        | Sin cookie de estado, vencida, `state` distinto o de otro proveedor.      |
+    | `access_denied`        | El IdP devolvió `error=access_denied`.                                    |
+    | `forbidden`            | Usuario deshabilitado (`IdentityService.assertActive`).                   |
+    | `rate_limited`         | Superó el límite de intentos.                                             |
+    | `provider_unavailable` | El IdP no responde, responde 5xx o devuelve `temporarily_unavailable`.    |
+    | `login_failed`         | El resto (canje del código, token inválido, permisos sin resolver, etc.). |
+
+  - `GET /login/:providerId` usa el mismo redirect con `provider_unavailable` si el IdP no responde.
   - Si el email del IdP ya existe en otra cuenta y `LINK_BY_EMAIL=false`, se crea un usuario nuevo **sin email** (`email: null`); no se sobrescribe la cuenta existente.
 
 ```bash
@@ -308,7 +315,7 @@ curl -s -X POST "$AUTH/session/permissions/refresh" \
 ### 10. POST /api/auth/v1/logout
 
 - **Auth:** cookie `knx_sid`. **CSRF:** sí.
-- **Efectos:** destruye la sesión en el store, limpia `knx_sid` y `knx_csrf`, registra `LOGOUT`. Si el proveedor es OIDC con `END_SESSION=true` y el IdP expone `end_session_endpoint`, devuelve la URL de logout del IdP (RP-initiated), con `post_logout_redirect_uri = POST_LOGOUT_REDIRECT_URI`.
+- **Efectos:** destruye la sesión en el store, limpia `knx_sid` y `knx_csrf`, registra `LOGOUT`. Si el proveedor es OIDC con `END_SESSION=true` y el IdP expone `end_session_endpoint`, devuelve la URL de logout del IdP (RP-initiated), con `post_logout_redirect_uri = POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
 - **Respuestas:** `200 { endSessionUrl: string | null }`. `401` sin sesión. `403` CSRF.
 
 ```bash
@@ -967,9 +974,11 @@ HTTP/1.1 204 No Content
 - **Efecto:** si al token le quedan más de `TOKEN_REFRESH_SKEW_SECONDS`, lo devuelve; si no, lo refresca con el refresh token del
   IdP y persiste la sesión (sin deslizar su vencimiento; con `jwt` no se puede persistir y el proxy cachea). Audita
   `SESSION_TOKEN_REFRESHED`.
-- **Respuesta:** `200 { accessToken, accessTokenExpiresAt }` (epoch ms) con `Cache-Control: no-store`. `400` body inválido o sesión
-  de proveedor `local`; `401` clave M2M ausente/inválida, sesión sin refresh token o refresh rechazado por el IdP (mensaje genérico;
-  la sesión se destruye); `404` sesión inexistente o expirada. Sin rate limit por IP (como todo `/internal/*`).
+- **Respuesta:** `200 { accessToken, accessTokenExpiresAt }` (epoch ms) con `Cache-Control: no-store`. Errores
+  `application/problem+json` con `code`: `400` `INVALID_REQUEST` (body) o `SESSION_WITHOUT_IDP_TOKEN` (proveedor `local`);
+  `401` `INVALID_API_KEY`, `SESSION_NOT_FOUND`, `SESSION_NO_REFRESH_TOKEN` o `SESSION_REFRESH_REJECTED` (la sesión se
+  destruye, solo ante un rechazo explícito como `invalid_grant`); `503` `IDP_UNAVAILABLE` (el IdP no responde o falla: la
+  sesión se conserva). Sin rate limit por IP (como todo `/internal/*`).
 
 ```bash
 curl -s -X POST "$AUTH/internal/session/refresh" -H "X-Api-Key: $API_KEY" \

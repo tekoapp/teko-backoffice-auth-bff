@@ -3,7 +3,6 @@ import {
   Inject,
   Injectable,
   Logger,
-  UnauthorizedException,
   ForbiddenException,
 } from '@nestjs/common';
 import { SessionStore, type SessionHandle } from '@konnectere/bff-kit';
@@ -16,13 +15,15 @@ import { InvalidCredentialsError } from '../providers/local.provider.js';
 import { ProviderRegistry } from '../providers/provider.registry.js';
 import type { PublicProvider } from '../providers/provider.types.js';
 import { SecurityEvents } from '../security/security-events.service.js';
-import { slidingExpiry, type SessionTtl } from '../session/session-policy.js';
+import type { SessionTtl } from '../session/session-policy.js';
 import { SecuritySettings } from '../config/security-settings.js';
 import { type AuthSession, toPublicSession, type PublicSession } from './auth-session.js';
 import { SessionPermissions } from './session-permissions.js';
+import { SessionWrites } from './session-writes.service.js';
 import { buildLoginSession } from './login-session.js';
 import { IdentityService } from './identity.service.js';
 import { LoginStateService } from './login-state.service.js';
+import { isProviderUnavailable, LoginError, type LoginErrorCode } from './login-error.js';
 
 export interface LoginResult {
   handle: SessionHandle;
@@ -52,11 +53,18 @@ export interface SessionResult {
   session: PublicSession;
 }
 
+/** Código de pantalla para el `error` que devuelve el IdP en el callback. */
+function idpErrorCode(error: string): LoginErrorCode {
+  if (error === 'access_denied') return 'access_denied';
+  if (error === 'temporarily_unavailable' || error === 'server_error') {
+    return 'provider_unavailable';
+  }
+  return 'login_failed';
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  private readonly refreshing = new Map<string, Promise<AuthSession>>();
-
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly registry: ProviderRegistry,
@@ -69,6 +77,7 @@ export class AuthService {
     private readonly security: SecuritySettings,
     private readonly securityEvents: SecurityEvents,
     private readonly audit: SecurityAudit,
+    private readonly writes: SessionWrites,
   ) {}
 
   /** TTL de sesión vigente: la inactividad máxima de admin-bff (si está) acotada por el TTL absoluto. */
@@ -109,16 +118,19 @@ export class AuthService {
   async completeOidcLogin(input: OidcCallbackInput): Promise<LoginResult> {
     const { providerId, search, stateCookie, previousSid, meta } = input;
     const provider = this.registry.oidc(providerId);
-    const fail = (reason: string, subject = 'anonymous'): never => {
+    const fail = (code: LoginErrorCode, reason: string, subject = 'anonymous'): never => {
       this.recordFailure(providerId, 'oidc', subject, meta);
-      throw new UnauthorizedException(reason);
+      throw new LoginError(code, reason);
     };
     const state = await this.loginState.open(stateCookie);
     if (!state || state.providerId !== providerId)
-      return fail('Estado de login inválido o expirado');
+      return fail('invalid_state', 'Estado de login inválido o expirado');
     const params = new URLSearchParams(search);
-    if (params.get('error')) return fail(`El proveedor rechazó el login (${params.get('error')})`);
-    if (params.get('state') !== state.state) return fail('Estado de login inválido o expirado');
+    const idpError = params.get('error');
+    if (idpError)
+      return fail(idpErrorCode(idpError), `El proveedor rechazó el login (${idpError})`);
+    if (params.get('state') !== state.state)
+      return fail('invalid_state', 'Estado de login inválido o expirado');
 
     const result = await provider
       .complete(search, {
@@ -130,7 +142,8 @@ export class AuthService {
         this.logger.warn(
           `Callback ${providerId} falló: ${error instanceof Error ? error.message : 'error'}`,
         );
-        return fail('No se pudo completar el login');
+        const code = isProviderUnavailable(error) ? 'provider_unavailable' : 'login_failed';
+        return fail(code, 'No se pudo completar el login');
       });
     const user = await this.identities
       .resolveUser(provider.config, result.identity, meta)
@@ -154,7 +167,7 @@ export class AuthService {
         undefined,
         { atLogin: true },
       )
-      .catch(() => fail('No se pudieron resolver los permisos', user.id));
+      .catch(() => fail('login_failed', 'No se pudieron resolver los permisos', user.id));
 
     const now = Date.now();
     const data = buildLoginSession({
@@ -313,7 +326,7 @@ export class AuthService {
     } else {
       session = await this.sessionPerms.reloadStale(session);
     }
-    return this.slide(sid, session);
+    return this.writes.slide(sid, session, await this.policy());
   }
 
   /** Refresh explícito: siempre usa el refresh token. 400 si la sesión no lo tiene. */
@@ -322,17 +335,17 @@ export class AuthService {
       throw new BadRequestException('La sesión no tiene refresh token (sólo aplica a OIDC)');
     }
     const session = await this.refreshTokens(sid, stored, meta);
-    return this.slide(sid, session);
+    return this.writes.slide(sid, session, await this.policy());
   }
 
   /** Recarga forzada de permisos (base de datos y endpoint). */
   async refreshPermissions(sid: string, stored: AuthSession): Promise<SessionResult> {
     const session = await this.sessionPerms.apply(stored, 'reload');
-    return this.slide(sid, session);
+    return this.writes.slide(sid, session, await this.policy());
   }
 
-  async logout(sid: string, session: AuthSession, meta: RequestMeta): Promise<string | null> {
-    await this.store.destroy(sid);
+  async logout(sid: string, stored: AuthSession, meta: RequestMeta): Promise<string | null> {
+    const session = await this.writes.destroy(sid, stored);
     this.events.record({
       subject: session.userId,
       type: 'LOGOUT',
@@ -357,84 +370,8 @@ export class AuthService {
     }
   }
 
-  // ---------------------------------------------------------------- internos
-
-  private async slide(sid: string, session: AuthSession): Promise<SessionResult> {
-    const now = Date.now();
-    const next: AuthSession = {
-      ...session,
-      expiresAt: slidingExpiry(session.createdAt, await this.policy(), now),
-    };
-    const handle = await this.store.touch(sid, next);
-    return { handle, session: toPublicSession(handle.session) };
-  }
-
-  /**
-   * Refresca los tokens del IdP de la sesión (deduplicado por `sid` dentro del proceso) y recalcula permisos.
-   * No persiste: lo hace quien llama. Si el IdP lo rechaza destruye la sesión y lanza 401 genérico.
-   */
+  /** Refresh de tokens de la sesión (lo usa también la API interna); persiste lo refrescado. */
   refreshTokens(sid: string, session: AuthSession, meta: RequestMeta): Promise<AuthSession> {
-    const inFlight = this.refreshing.get(sid);
-    if (inFlight) return inFlight;
-    const promise = this.doRefresh(sid, session, meta).finally(() => this.refreshing.delete(sid));
-    this.refreshing.set(sid, promise);
-    return promise;
-  }
-
-  private async doRefresh(
-    sid: string,
-    session: AuthSession,
-    meta: RequestMeta,
-  ): Promise<AuthSession> {
-    const fail = async (reason: string): Promise<never> => {
-      await this.store.destroy(sid);
-      this.events.record({
-        subject: session.userId,
-        type: 'REFRESH_FAILED',
-        provider: session.provider,
-        method: 'oidc',
-        ...meta,
-      });
-      throw new UnauthorizedException(reason);
-    };
-    const refreshToken = session.tokens.refreshToken;
-    if (!refreshToken) return fail('Sesión sin refresh token');
-    let result;
-    try {
-      result = await this.registry.oidc(session.provider).refresh(refreshToken);
-    } catch (error) {
-      this.logger.warn(
-        `Refresh falló (${session.provider}): ${error instanceof Error ? error.message : 'error'}`,
-      );
-      return fail('No se pudo refrescar la sesión');
-    }
-    if (result.identity.subject !== session.subject)
-      return fail('El token refrescado pertenece a otro sujeto');
-    const now = Date.now();
-    const updated: AuthSession = {
-      ...session,
-      tokens: {
-        accessToken: result.tokens.accessToken,
-        refreshToken: result.tokens.refreshToken ?? refreshToken,
-        ...((result.tokens.idToken ?? session.tokens.idToken)
-          ? { idToken: (result.tokens.idToken ?? session.tokens.idToken) as string }
-          : {}),
-        accessTokenExpiresAt: now + result.tokens.expiresIn * 1000,
-      },
-    };
-    const provider = this.registry.get(session.provider);
-    const resolution = await this.sessionPerms.resolve(
-      {
-        provider: provider.config,
-        userId: session.userId,
-        subject: session.subject,
-        email: session.email,
-        claims: result.claims,
-        accessToken: result.tokens.accessToken,
-      },
-      'all',
-      session,
-    );
-    return this.sessionPerms.withResolution(updated, resolution);
+    return this.writes.refresh(sid, session, meta);
   }
 }

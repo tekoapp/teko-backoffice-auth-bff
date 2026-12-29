@@ -21,6 +21,7 @@ import {
   FakeRedis,
   InMemoryAuthRepository,
   fakeJwt,
+  rejectedByIdp,
 } from '../support/fakes.js';
 
 const B = '/api/auth/v1';
@@ -179,8 +180,46 @@ describe.each(['redis', 'jwt'] as const)(
       ).toBe(true);
     });
 
-    it('404 sesión inexistente', async () => {
-      await call({ sid: randomBytes(24).toString('base64url') }).expect(404);
+    it('cada error es problem+json con un code estable según la causa', async () => {
+      const missing = await call({ sid: randomBytes(24).toString('base64url') }).expect(401);
+      expect(missing.headers['content-type']).toContain('application/problem+json');
+      expect(missing.body).toMatchObject({ status: 401, code: 'SESSION_NOT_FOUND' });
+      const noKey = await call({}, null).expect(401);
+      expect(noKey.body).toMatchObject({ code: 'INVALID_API_KEY' });
+      const wrongKey = await call({}, 'otra-clave').expect(401);
+      expect(wrongKey.body).toMatchObject({ code: 'INVALID_API_KEY' });
+      const badBody = await call({}).expect(400);
+      expect(badBody.body).toMatchObject({ code: 'INVALID_REQUEST' });
+
+      expiring();
+      const sid = await loginOidc();
+      keycloak().state.refreshError = rejectedByIdp();
+      const rejected = await call({ sid }).expect(401);
+      expect(rejected.body).toMatchObject({ code: 'SESSION_REFRESH_REJECTED' });
+      expect(JSON.stringify(rejected.body)).not.toContain('invalid_grant');
+    });
+
+    it('IdP sin responder: 503 IDP_UNAVAILABLE, la sesión y sus tokens quedan para reintentar', async () => {
+      expiring();
+      const sid = await loginOidc();
+      for (const failure of [
+        new TypeError('fetch failed'),
+        Object.assign(new Error('bad gateway'), { status: 502 }),
+        Object.assign(new Error('operation timed out'), { code: 'OAUTH_TIMEOUT' }),
+        new Error('respuesta inesperada'),
+      ]) {
+        keycloak().state.refreshError = failure;
+        const res = await call({ sid }).expect(503);
+        expect(res.body).toMatchObject({ status: 503, code: 'IDP_UNAVAILABLE' });
+      }
+      const session = await http.get(`${B}/session`).set('Cookie', `knx_sid=${sid}`).expect(503);
+      expect(session.body).toMatchObject({ code: 'IDP_UNAVAILABLE' });
+
+      delete keycloak().state.refreshError;
+      const retry = await call({ sid }).expect(200);
+      expect(retry.body.accessToken).toBe('access-2');
+      await tick();
+      expect(h.repo.events.map((e) => e.type)).not.toContain('REFRESH_FAILED');
     });
 
     it('400 sesión de proveedor local', async () => {
@@ -191,7 +230,8 @@ describe.each(['redis', 'jwt'] as const)(
         .send({ identifier: 'lu', password: GOOD })
         .expect(200);
       const res = await call({ sid: cookieValue(login, 'knx_sid') }).expect(400);
-      expect(res.body.detail ?? res.body.title).toMatch(/local/);
+      expect(res.body.detail).toMatch(/local/);
+      expect(res.body.code).toBe('SESSION_WITHOUT_IDP_TOKEN');
     });
 
     it('401 sin refresh token cuando el access token venció', async () => {
@@ -208,7 +248,7 @@ describe.each(['redis', 'jwt'] as const)(
     it('401 sin filtrar detalles si el IdP rechaza el refresh; la sesión se destruye', async () => {
       expiring();
       const sid = await loginOidc();
-      keycloak().state.refreshError = new Error('invalid_grant: token revocado');
+      keycloak().state.refreshError = rejectedByIdp();
       const res = await call({ sid }).expect(401);
       expect(JSON.stringify(res.body)).not.toContain('invalid_grant');
       await tick();
@@ -216,7 +256,10 @@ describe.each(['redis', 'jwt'] as const)(
       expect(
         h.sink.events.some((e) => e.code === SESSION_TOKEN_REFRESHED && e.outcome === 'failure'),
       ).toBe(true);
-      if (strategy === 'redis') await call({ sid }).expect(404);
+      if (strategy === 'redis') {
+        const gone = await call({ sid }).expect(401);
+        expect(gone.body).toMatchObject({ code: 'SESSION_NOT_FOUND' });
+      }
     });
   },
 );

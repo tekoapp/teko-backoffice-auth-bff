@@ -1,3 +1,9 @@
+## [1.0.0-beta.3](https://github.com/tekoapp/teko-backoffice-auth-bff/compare/v1.0.0-beta.2...v1.0.0-beta.3) (2026-12-31)
+
+### Features
+
+* **auth:** bff-kit 2.0, login_event con reintentos y revocación en el logout ([#7](https://github.com/tekoapp/teko-backoffice-auth-bff/issues/7)) ([9654cd6](https://github.com/tekoapp/teko-backoffice-auth-bff/commit/9654cd6c6d0f86a7dd63e2d634a2c5392b3a1924))
+
 ## [1.0.0-beta.2](https://github.com/tekoapp/teko-backoffice-auth-bff/compare/v1.0.0-beta.1...v1.0.0-beta.2) (2026-12-31)
 
 ### ⚠ BREAKING CHANGES

@@ -62,6 +62,16 @@ function idpErrorCode(error: string): LoginErrorCode {
   return 'login_failed';
 }
 
+const REVOKE_TIMEOUT_MS = 5000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('timeout')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -354,6 +364,7 @@ export class AuthService {
       ...meta,
     });
     if (session.authMethod !== 'oidc') return null;
+    await this.revokeAtIdp(session);
     try {
       const provider = this.registry.oidc(session.provider);
       if (!provider.config.endSession) return null;
@@ -367,6 +378,24 @@ export class AuthService {
         `No se pudo armar endSessionUrl: ${error instanceof Error ? error.message : 'error'}`,
       );
       return null;
+    }
+  }
+
+  /** Revoca en el IdP el refresh token (o, sin él, el access token). Best-effort: el logout local ya está hecho. */
+  private async revokeAtIdp(session: AuthSession): Promise<void> {
+    const { refreshToken, accessToken } = session.tokens;
+    const token = refreshToken ?? accessToken;
+    if (!token) return;
+    try {
+      const { port } = this.registry.oidc(session.provider);
+      await withTimeout(
+        port.revoke(token, refreshToken ? 'refresh_token' : 'access_token'),
+        REVOKE_TIMEOUT_MS,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo revocar el token en ${session.provider}: ${error instanceof Error ? error.message : 'error'}`,
+      );
     }
   }
 

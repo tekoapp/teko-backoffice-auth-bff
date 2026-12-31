@@ -19,7 +19,7 @@ import {
   type VerifiedService,
 } from './service-token.verifier.js';
 
-const SCOPES = 'internal:scopes';
+export const SCOPES = 'internal:scopes';
 const SESSION_DELEGATION = 'internal:session-delegation';
 export const SERVICE_SECURITY_SCHEME = 'service';
 

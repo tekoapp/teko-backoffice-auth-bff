@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PrismaAuthRepository } from '../../src/repository/prisma-auth.repository.js';
+import { uuidV7 } from '../../src/common/uuid-v7.js';
 
 // Requiere Postgres con la migración aplicada: TEST_DATABASE_URL=postgresql://... pnpm test:integration
 const url = process.env.TEST_DATABASE_URL;
@@ -56,6 +57,18 @@ describe.skipIf(!url)('PrismaAuthRepository (Postgres real)', () => {
     expect(page1.map((e) => e.type)).toEqual(['LOGIN_FAILED', 'LOGOUT']);
     const page2 = await repo.listLoginEvents(subject, 2, page1[1]?.id);
     expect(page2.map((e) => e.type)).toEqual(['LOGIN']);
+  });
+
+  it('recordLoginEvent es idempotente por id y conserva el instante del hecho', async () => {
+    const id = uuidV7();
+    const createdAt = new Date('2026-01-02T03:04:05.000Z');
+    const event = { id, createdAt, subject: `idem-${tag}`, type: 'LOGIN' as const };
+
+    await repo.recordLoginEvent(event);
+    await repo.recordLoginEvent(event);
+
+    const rows = await repo.listLoginEvents(event.subject, 10);
+    expect(rows.map((row) => [row.id, row.createdAt])).toEqual([[id, createdAt]]);
   });
 
   it('roles y permisos del usuario', async () => {

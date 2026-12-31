@@ -29,6 +29,9 @@ export interface IdentityInput {
 }
 
 export interface LoginEventInput {
+  /** Clave de idempotencia; si falta la genera la base. */
+  id?: string | undefined;
+  createdAt?: Date | undefined;
   subject: string;
   type: LoginEventType;
   provider?: string | undefined;
@@ -80,6 +83,7 @@ export abstract class AuthRepository {
   /** Consume atómicamente un token vigente y no usado; devuelve el userId o `null`. */
   abstract consumeResetToken(tokenHash: string, now: Date): Promise<string | null>;
   abstract getRolesAndPermissions(userId: string): Promise<RolesAndPermissions>;
+  /** Idempotente por `id`: repetir un evento ya guardado no hace nada. */
   abstract recordLoginEvent(event: LoginEventInput): Promise<void>;
   /** Más recientes primero; `cursor` = id del último elemento de la página anterior. */
   abstract listLoginEvents(

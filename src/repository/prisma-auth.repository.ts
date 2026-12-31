@@ -207,8 +207,12 @@ export class PrismaAuthRepository extends AuthRepository implements OnModuleDest
   }
 
   async recordLoginEvent(event: LoginEventInput): Promise<void> {
-    await this.prisma.loginEvent.create({
+    // `skipDuplicates` (ON CONFLICT DO NOTHING): un reintento del outbox no duplica ni modifica la fila.
+    await this.prisma.loginEvent.createMany({
+      skipDuplicates: true,
       data: {
+        ...(event.id ? { id: event.id } : {}),
+        ...(event.createdAt ? { createdAt: event.createdAt } : {}),
         subject: event.subject,
         type: event.type,
         provider: event.provider ?? null,

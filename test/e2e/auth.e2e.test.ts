@@ -3,9 +3,10 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
+import { LoginEventsService } from '../../src/events/login-events.service.js';
+import { Notifier, PasswordService } from '../../src/providers/local.provider.js';
 import { configureApp } from '../../src/bootstrap.js';
 import { HTTP_FETCH } from '../../src/permissions/permissions.service.js';
-import { Notifier } from '../../src/providers/local.provider.js';
 import { OidcPortFactory } from '../../src/providers/oidc.port.js';
 import { AuthRepository } from '../../src/repository/auth.repository.js';
 import { JWT_KEY, testEnv } from '../support/env.js';
@@ -34,6 +35,7 @@ interface Harness {
 async function boot(
   extraEnv: Record<string, string> = {},
   strategy: 'redis' | 'jwt' = 'redis',
+  options: { jwtWithRedis?: boolean } = {},
 ): Promise<Harness> {
   const env = testEnv({
     RATE_LIMIT_AUTH_MAX: '1000',
@@ -68,7 +70,12 @@ async function boot(
     async () => new Response(JSON.stringify({ data: { scopes: ['contacts_read'] } })),
   );
   const moduleRef = await Test.createTestingModule({
-    imports: [AppModule.forRoot({ env, ...(strategy === 'redis' ? { redis } : {}) })],
+    imports: [
+      AppModule.forRoot({
+        env,
+        ...(strategy === 'redis' || options.jwtWithRedis ? { redis } : {}),
+      }),
+    ],
   })
     .overrideProvider(AuthRepository)
     .useValue(repo)
@@ -213,6 +220,35 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
       expect(h.redis.sessionKeys()).toHaveLength(0);
     }
     expect(h.repo.events.map((e) => e.type)).toEqual(['LOGIN', 'LOGOUT']);
+  });
+
+  it('logout revoca el refresh token en el IdP, también si el IdP falla', async () => {
+    const { jar } = await loginOidc();
+    const port = h.ports.ports.get('keycloak')!;
+    port.state.revokeError = new Error('IdP caído');
+    await http
+      .post(`${B}/logout`)
+      .set('Cookie', cookie(jar))
+      .set('Origin', ORIGIN)
+      .set('X-CSRF-Token', jar['knx_csrf']!)
+      .expect(200);
+    expect(port.state.revoked).toEqual([{ token: 'refresh-1', hint: 'refresh_token' }]);
+  });
+
+  it('login_event: con la base caída se reintenta y se guarda una sola vez al volver', async () => {
+    h.repo.failEvents = true;
+    const { res } = await loginOidc();
+    expect(res.status).toBe(302);
+    expect(h.repo.events).toHaveLength(0);
+    if (strategy === 'redis') expect(await h.redis.hlen('knx:login-outbox')).toBe(1);
+
+    h.repo.failEvents = false;
+    const events = h.app.get(LoginEventsService);
+    await events.flushPending(Date.now() + 60_000);
+    await events.flushPending(Date.now() + 120_000);
+
+    expect(h.repo.events.map((e) => e.type)).toEqual(['LOGIN']);
+    expect(await h.redis.hlen('knx:login-outbox')).toBe(0);
   });
 
   it('logout sin endSession soportado devuelve endSessionUrl null', async () => {
@@ -492,6 +528,59 @@ describe.each(['redis', 'jwt'] as const)('auth-bff e2e (estrategia %s)', (strate
 function AuthRepositoryToken() {
   return AuthRepository;
 }
+
+describe('auth-bff e2e: sesión jwt con Redis y cupo de refresh', () => {
+  let h: Harness;
+  afterEach(async () => {
+    await h.app.close();
+  });
+
+  async function localLogin(): Promise<Jar> {
+    const passwordHash = await h.app.get(PasswordService).hash(GOOD);
+    await h.repo.createUser({ email: 'bea@example.test', passwordHash });
+    const res = await request(h.app.getHttpServer())
+      .post(`${B}/login/local`)
+      .set('Origin', ORIGIN)
+      .send({ identifier: 'bea@example.test', password: GOOD })
+      .expect(200);
+    const jar: Jar = {};
+    collect(res, jar);
+    return jar;
+  }
+
+  it('tras el logout, una copia de la cookie jwt ya no sirve', async () => {
+    h = await boot({}, 'jwt', { jwtWithRedis: true });
+    const jar = await localLogin();
+    const http = request(h.app.getHttpServer());
+    await http.get(`${B}/session`).set('Cookie', cookie(jar)).expect(200);
+
+    await http
+      .post(`${B}/logout`)
+      .set('Cookie', cookie(jar))
+      .set('Origin', ORIGIN)
+      .set('X-CSRF-Token', jar['knx_csrf']!)
+      .expect(200);
+
+    await http.get(`${B}/session`).set('Cookie', cookie(jar)).expect(401);
+    expect([...h.redis.data.keys()].some((key) => key.startsWith('knx:sess:deny:'))).toBe(true);
+  });
+
+  it('POST /session/permissions/refresh tiene cupo por sesión (429 con Retry-After)', async () => {
+    h = await boot();
+    const jar = await localLogin();
+    const call = () =>
+      request(h.app.getHttpServer())
+        .post(`${B}/session/permissions/refresh`)
+        .set('Cookie', cookie(jar))
+        .set('Origin', ORIGIN)
+        .set('X-CSRF-Token', jar['knx_csrf']!);
+    for (let i = 0; i < 15; i += 1) await call().expect(200);
+
+    const res = await call().expect(429);
+
+    expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+  });
+});
 
 describe('auth-bff e2e: rate limit, cabeceras y X-Request-Id', () => {
   it('429 problem+json tras superar el límite de login', async () => {

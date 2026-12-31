@@ -73,6 +73,12 @@ export function pinoHttpOptions(config: AppConfig): NonNullable<Params['pinoHttp
   };
 }
 
+/** El cliente ya creado manda sobre la URL; sin ninguno, sesión `jwt` sin revocación. */
+function redisOptions(redisUrl: string | undefined, redis?: RedisLike) {
+  if (redis) return { redis };
+  return redisUrl ? { redisUrl } : {};
+}
+
 export function sessionModuleOptions(config: AppConfig, redis?: RedisLike): SessionModuleOptions {
   const session = config.session;
   if (session.strategy === 'jwt') {
@@ -80,6 +86,8 @@ export function sessionModuleOptions(config: AppConfig, redis?: RedisLike): Sess
       strategy: 'jwt',
       cookies: config.cookies,
       origins: config.origins,
+      // Con Redis, el logout revoca la sesión en todos los BFF (denylist por `jti`).
+      ...redisOptions(session.redisUrl, redis),
       jwt: {
         keys: session.jwtKeys,
         ...(session.jwtActiveKid ? { activeKid: session.jwtActiveKid } : {}),

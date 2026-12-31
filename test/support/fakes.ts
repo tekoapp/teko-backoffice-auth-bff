@@ -44,6 +44,35 @@ export class FakeRedis implements RedisWritable {
   readonly sets = new Map<string, Set<string>>();
   readonly ttls = new Map<string, number>();
   scanCalls = 0;
+  readonly counters = new Map<string, number>();
+  async incr(key: string) {
+    const next = (this.counters.get(key) ?? 0) + 1;
+    this.counters.set(key, next);
+    return next;
+  }
+  async pexpire(_key: string, _ms: number) {
+    return 1;
+  }
+  async pttl(_key: string) {
+    return 60_000;
+  }
+  readonly hashes = new Map<string, Map<string, string>>();
+  async hset(key: string, field: string, value: string) {
+    const hash = this.hashes.get(key) ?? new Map<string, string>();
+    hash.set(field, value);
+    this.hashes.set(key, hash);
+    return 1;
+  }
+  async hdel(key: string, ...fields: string[]) {
+    fields.forEach((field) => this.hashes.get(key)?.delete(field));
+    return fields.length;
+  }
+  async hvals(key: string) {
+    return [...(this.hashes.get(key)?.values() ?? [])];
+  }
+  async hlen(key: string) {
+    return this.hashes.get(key)?.size ?? 0;
+  }
   /** Claves de sesión (excluye la marca del índice). */
   sessionKeys(): string[] {
     return [...this.data.keys()].filter((k) => k.startsWith('knx:sess:'));
@@ -125,6 +154,8 @@ export interface FakePortState {
   endSession: boolean;
   clientCredentialsCalls: number;
   refreshCalls: number;
+  revoked: { token: string; hint: string }[];
+  revokeError?: Error;
   verifyCalls: number;
   lastCheck?: { codeVerifier: string; state: string; nonce: string };
 }
@@ -145,6 +176,7 @@ export class FakeOidcPort implements OidcPort {
       endSession: true,
       clientCredentialsCalls: 0,
       refreshCalls: 0,
+      revoked: [],
       verifyCalls: 0,
     };
   }
@@ -167,6 +199,10 @@ export class FakeOidcPort implements OidcPort {
     this.state.lastCheck = checks;
     if (this.state.exchangeError) throw this.state.exchangeError;
     return this.state.tokens;
+  }
+  async revoke(token: string, hint: 'refresh_token' | 'access_token') {
+    this.state.revoked.push({ token, hint });
+    if (this.state.revokeError) throw this.state.revokeError;
   }
   async userInfo() {
     if (this.state.userInfoError) throw this.state.userInfoError;
@@ -297,9 +333,10 @@ export class InMemoryAuthRepository extends AuthRepository {
   }
   async recordLoginEvent(event: LoginEventInput) {
     if (this.failEvents) throw new Error('db caída');
+    if (event.id && this.events.some((e) => e.id === event.id)) return;
     this.seq += 1;
     this.events.push({
-      id: `${String(this.seq).padStart(8, '0')}-0000-7000-8000-000000000000`,
+      id: event.id ?? `${String(this.seq).padStart(8, '0')}-0000-7000-8000-000000000000`,
       seq: this.seq,
       subject: event.subject,
       type: event.type,
@@ -308,7 +345,7 @@ export class InMemoryAuthRepository extends AuthRepository {
       ip: event.ip ?? null,
       userAgent: event.userAgent ?? null,
       requestId: event.requestId ?? null,
-      createdAt: new Date(),
+      createdAt: event.createdAt ?? new Date(),
     });
   }
   async listLoginEvents(subject: string, limit: number, cursor?: string) {

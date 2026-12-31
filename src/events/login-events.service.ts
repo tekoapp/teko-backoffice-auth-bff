@@ -1,6 +1,20 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  type OnModuleDestroy,
+  type OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { SecurityAudit } from '../audit/security-audit.service.js';
+import { uuidV7 } from '../common/uuid-v7.js';
 import { AuthRepository, type LoginEventInput } from '../repository/auth.repository.js';
+import { LoginOutbox } from './login-outbox.js';
+import {
+  LOGIN_OUTBOX_STORE,
+  type LoginOutboxStore,
+  MemoryOutboxStore,
+  type OutboxEntry,
+} from './login-outbox.store.js';
 
 /** Tipo de `login_event` -> código del catálogo de auditoría (§1.A). */
 const AUDIT_CODE: Record<
@@ -24,35 +38,65 @@ export interface RequestMeta {
   newDevice?: boolean | undefined;
 }
 
-/** Auditoría append-only. Escritura no bloqueante: si falla la base se registra y el login sigue. */
+/**
+ * Auditoría append-only. No bloquea el login: cada evento pasa por un outbox (Redis, o memoria sin Redis) y se
+ * reintenta hasta que la base lo acepta. El id del evento es la clave de idempotencia.
+ */
 @Injectable()
-export class LoginEventsService {
-  private readonly logger = new Logger(LoginEventsService.name);
+export class LoginEventsService implements OnModuleInit, OnModuleDestroy {
+  private readonly outbox: LoginOutbox;
 
   constructor(
     private readonly repo: AuthRepository,
     @Optional() private readonly audit?: SecurityAudit,
-  ) {}
-
-  record(event: LoginEventInput & Pick<RequestMeta, 'deviceId' | 'newDevice'>): void {
-    const { deviceId: _deviceId, newDevice: _newDevice, ...rest } = event;
-    const safe: LoginEventInput = {
-      ...rest,
-      userAgent: event.userAgent?.slice(0, 512),
-    };
-    this.emitAudit(event);
-    try {
-      void this.repo.recordLoginEvent(safe).catch((error: unknown) => this.onError(error));
-    } catch (error) {
-      this.onError(error);
-    }
+    @Optional() @Inject(LOGIN_OUTBOX_STORE) store?: LoginOutboxStore,
+  ) {
+    this.outbox = new LoginOutbox(store ?? new MemoryOutboxStore(), (entry) => this.deliver(entry));
   }
 
-  /** Además de `login_event`, el mismo hecho viaja al centro de auditoría (outbox). */
-  private emitAudit(event: LoginEventInput & Pick<RequestMeta, 'newDevice'>): void {
+  onModuleInit(): void {
+    this.outbox.start();
+  }
+
+  onModuleDestroy(): Promise<void> {
+    return this.outbox.stop();
+  }
+
+  record(event: LoginEventInput & Pick<RequestMeta, 'deviceId' | 'newDevice'>): void {
+    const { deviceId: _deviceId, newDevice, ...rest } = event;
+    const now = Date.now();
+    void this.outbox.push({
+      id: uuidV7(now),
+      event: { ...rest, userAgent: event.userAgent?.slice(0, 512) },
+      occurredAt: new Date(now).toISOString(),
+      ...(event.type === 'LOGIN' && newDevice ? { newDeviceEventId: uuidV7(now) } : {}),
+      attempts: 0,
+      nextAttemptAt: now,
+    });
+  }
+
+  /** Reintenta ahora los eventos vencidos (lo hace también el temporizador). */
+  flushPending(now?: number): Promise<void> {
+    return this.outbox.flush(now);
+  }
+
+  private async deliver(entry: OutboxEntry): Promise<void> {
+    await this.repo.recordLoginEvent({
+      ...entry.event,
+      id: entry.id,
+      createdAt: new Date(entry.occurredAt),
+    });
+    this.emitAudit(entry);
+  }
+
+  /** Además de `login_event`, el mismo hecho viaja al centro de auditoría (outbox del kit). */
+  private emitAudit(entry: OutboxEntry): void {
+    const { event, id, occurredAt, newDeviceEventId } = entry;
     const mapped = AUDIT_CODE[event.type];
     const known = event.subject !== 'anonymous' && event.subject.length > 0;
     this.audit?.emit({
+      eventId: id,
+      occurredAt,
       code: mapped.code,
       outcome: mapped.outcome,
       ...(known ? { userId: event.subject } : {}),
@@ -64,8 +108,10 @@ export class LoginEventsService {
         ...(event.type === 'REFRESH_FAILED' ? { reason: 'refresh_failed' } : {}),
       },
     });
-    if (event.type === 'LOGIN' && event.newDevice) {
+    if (newDeviceEventId) {
       this.audit?.emit({
+        eventId: newDeviceEventId,
+        occurredAt,
         code: 'NEW_DEVICE',
         outcome: 'success',
         userId: event.subject,
@@ -73,11 +119,5 @@ export class LoginEventsService {
         detail: { ...(event.provider ? { provider: event.provider } : {}) },
       });
     }
-  }
-
-  private onError(error: unknown): void {
-    this.logger.error(
-      `No se pudo registrar login_event: ${error instanceof Error ? error.message : 'error'}`,
-    );
   }
 }

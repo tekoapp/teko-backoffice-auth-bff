@@ -14,9 +14,12 @@ import {
 } from '@nestjs/common';
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  AllowAnySession,
   CsrfGuard,
   CurrentSession,
   parseCookies,
+  Public,
+  RateLimit,
   SessionGuard,
   type StoredSession,
 } from '@konnectere/bff-kit';
@@ -53,6 +56,15 @@ export function metaOf(req: Request): RequestMeta {
     requestId: (req as Request & { requestId?: string }).requestId,
   };
 }
+
+/**
+ * Cupos compartidos (Redis) que se suman al límite por minuto de `ThrottlerGuard`: ventana larga en login y reset,
+ * y por sesión en las operaciones que van al IdP.
+ */
+const LOGIN_LIMIT = { max: 60, windowMs: 15 * 60_000 };
+const PASSWORD_LIMIT = { max: 15, windowMs: 15 * 60_000 };
+const REFRESH_LIMIT = { max: 30, windowMs: 60_000, key: 'session' } as const;
+const PERMISSIONS_LIMIT = { max: 15, windowMs: 60_000, key: 'session' } as const;
 
 @ApiTags('auth')
 @Controller()
@@ -94,12 +106,15 @@ export class AuthController {
   }
 
   @Get('providers')
+  @Public()
   @ApiOperation({ summary: 'Proveedores de autenticación habilitados (público)' })
   providers(): { providers: ReturnType<AuthService['listProviders']> } {
     return { providers: this.auth.listProviders() };
   }
 
   @Get('login/:providerId')
+  @Public()
+  @RateLimit(LOGIN_LIMIT)
   @ApiOperation({
     summary: 'Inicia login OIDC (Authorization Code + PKCE) y redirige al proveedor',
   })
@@ -124,6 +139,7 @@ export class AuthController {
   }
 
   @Get('callback/:providerId')
+  @Public()
   @UseFilters(LoginRedirectFilter)
   @ApiOperation({
     summary:
@@ -149,6 +165,8 @@ export class AuthController {
   }
 
   @Post('login/local')
+  @Public()
+  @RateLimit(LOGIN_LIMIT)
   @HttpCode(200)
   @ApiOperation({ summary: 'Login con usuario y contraseña (proveedor local)' })
   async loginLocal(
@@ -170,6 +188,8 @@ export class AuthController {
   }
 
   @Post('password/forgot')
+  @Public()
+  @RateLimit(PASSWORD_LIMIT)
   @HttpCode(202)
   @ApiOperation({
     summary: 'Solicita reset de contraseña (siempre 202, no revela si el usuario existe)',
@@ -181,6 +201,8 @@ export class AuthController {
   }
 
   @Post('password/reset')
+  @Public()
+  @RateLimit(PASSWORD_LIMIT)
   @HttpCode(204)
   @ApiOperation({ summary: 'Cambia la contraseña con un token de un solo uso' })
   async reset(@Body() body: unknown, @Req() req: Request): Promise<void> {
@@ -189,6 +211,7 @@ export class AuthController {
   }
 
   @Get('session')
+  @AllowAnySession()
   @UseGuards(SessionGuard)
   @ApiCookieAuth(SESSION_SECURITY_SCHEME)
   @ApiOperation({ summary: 'Sesión pública (sin tokens); refresca y desliza el vencimiento' })
@@ -204,6 +227,8 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @AllowAnySession()
+  @RateLimit(REFRESH_LIMIT)
   @HttpCode(200)
   @UseGuards(SessionGuard, CsrfGuard)
   @ApiCookieAuth(SESSION_SECURITY_SCHEME)
@@ -223,6 +248,8 @@ export class AuthController {
   }
 
   @Post('session/permissions/refresh')
+  @AllowAnySession()
+  @RateLimit(PERMISSIONS_LIMIT)
   @HttpCode(200)
   @UseGuards(SessionGuard, CsrfGuard)
   @ApiCookieAuth(SESSION_SECURITY_SCHEME)
@@ -238,6 +265,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @AllowAnySession()
   @HttpCode(200)
   @UseGuards(SessionGuard, CsrfGuard)
   @ApiCookieAuth(SESSION_SECURITY_SCHEME)

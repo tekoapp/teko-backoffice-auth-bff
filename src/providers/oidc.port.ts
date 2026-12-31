@@ -34,6 +34,8 @@ export interface OidcPort {
     checks: { codeVerifier: string; state: string; nonce: string },
   ): Promise<OidcTokenSet>;
   refresh(refreshToken: string): Promise<OidcTokenSet>;
+  /** Revoca un token en el IdP (RFC 7009); no hace nada si no publica `revocation_endpoint`. */
+  revoke(token: string, hint: 'refresh_token' | 'access_token'): Promise<void>;
   /** Claims de `userinfo` del sujeto; vacío si el IdP no publica el endpoint. */
   userInfo(accessToken: string, subject: string): Promise<Record<string, unknown>>;
   /**
@@ -171,6 +173,12 @@ class OpenIdClientPort implements OidcPort {
     return toTokenSet(
       await client.refreshTokenGrant(config, refreshToken, resourceParameters(this.cfg.resource)),
     );
+  }
+
+  async revoke(token: string, hint: 'refresh_token' | 'access_token'): Promise<void> {
+    const config = await this.discover();
+    if (!config.serverMetadata().revocation_endpoint) return;
+    await client.tokenRevocation(config, token, { token_type_hint: hint });
   }
 
   async userInfo(accessToken: string, subject: string): Promise<Record<string, unknown>> {

@@ -42,8 +42,8 @@ Convenciones de la tabla:
 
 | Variable                       | Tipo                                                  | Default                  | Req.                  | Descripción                                                                                                                                                                                                                                  | Ejemplo                                 |
 | ------------------------------ | ----------------------------------------------------- | ------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `SESSION_STRATEGY`             | `redis` \| `jwt`                                      | `redis`                  | no                    | `redis`: cookie opaca + sesión en Redis (revocación inmediata). `jwt`: cookie JWE stateless (sin revocación server-side, ADR 0004).                                                                                                          | `SESSION_STRATEGY=redis`                |
-| `REDIS_URL`                    | URL                                                   | —                        | condicional (`redis`) | Redis de sesiones. Con `jwt` también se usa si está definido (fan-out).                                                                                                                                                                      | `REDIS_URL=redis://localhost:6379`      |
+| `SESSION_STRATEGY`             | `redis` \| `jwt`                                      | `redis`                  | no                    | `redis`: cookie opaca + sesión en Redis (revocación inmediata). `jwt`: cookie JWE stateless (con `REDIS_URL` el logout la revoca por `jti`; sin Redis no hay revocación server-side, ADR 0004).                                              | `SESSION_STRATEGY=redis`                |
+| `REDIS_URL`                    | URL                                                   | —                        | condicional (`redis`) | Redis de sesiones. Con `jwt` es opcional: habilita la denylist del logout; todos los BFF deben usar el mismo Redis.                                                                                                                          | `REDIS_URL=redis://localhost:6379`      |
 | `SESSION_JWT_KEYS`             | `kid:secreto[,kid:secreto]` (secreto 32 bytes base64) | —                        | condicional (`jwt`)   | Claves para cifrar la cookie. **Todos los BFF que leen la sesión deben compartirlas.**                                                                                                                                                       | `SESSION_JWT_KEYS=k1:<BASE64_32_BYTES>` |
 | `SESSION_JWT_ACTIVE_KID`       | string                                                | primera clave            | no                    | `kid` usado para cifrar nuevas sesiones (rotación).                                                                                                                                                                                          | `SESSION_JWT_ACTIVE_KID=k1`             |
 | `SESSION_JWT_MAX_BYTES`        | int > 0                                               | default de bff-kit       | no                    | Tope de tamaño de la cookie JWE. El `.env.template` usa `3500`.                                                                                                                                                                              | `SESSION_JWT_MAX_BYTES=3500`            |
@@ -400,6 +400,16 @@ Límites conocidos: la expiración **por inactividad o absoluta** de la sesión 
 El actor es `user:<id>`; en la API interna es `service:<id>` (p. ej. `service:admin-bff`); sin usuario conocido es `system:anonymous`.
 
 ### 10.3 Tablas con auditoría de datos
+
+**Entrega de `login_event`.** El login no espera a la base: cada evento se anota en un outbox y se intenta enseguida.
+Si Postgres no responde se reintenta con espera exponencial (1 s hasta 5 min, 300 intentos, poco más de un día). El id
+del evento (UUIDv7) es la clave de idempotencia y conserva el instante del hecho. El outbox vive en Redis
+(`knx:login-outbox`); sin Redis, en memoria del proceso (no sobrevive a un reinicio), y la durabilidad en Redis depende
+de su persistencia. Lo que agota los intentos queda en `knx:login-outbox:dead` (7 días) y en un log de error.
+
+**Cupos por ruta.** Además del límite por minuto, login local y OIDC (60 cada 15 min por IP), reset de contraseña (15
+cada 15 min), `/refresh` (30 por minuto y sesión) y `/session/permissions/refresh` (15 por minuto y sesión) se cuentan
+en Redis, compartidos entre réplicas y reinicios. Responden 429 con `Retry-After`.
 
 `user`, `user_identity`, `role`, `permission`, `role_permission` (clave `role_id+permission_id`) y `user_role` (clave `user_id+role_id`). **No** se auditan `password_reset_token` (secretos efímeros) ni `login_event` (ya es append-only) ni las sesiones (viven en Redis o en la cookie).
 

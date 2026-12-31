@@ -6,7 +6,7 @@ import {
   HealthIndicatorService,
   type HealthIndicatorResult,
 } from '@nestjs/terminus';
-import { REDIS_CLIENT } from '@konnectere/bff-kit';
+import { Public, REDIS_CLIENT } from '@konnectere/bff-kit';
 import { Optional } from '@nestjs/common';
 import { OidcProvider } from '../providers/oidc.provider.js';
 import { ProviderRegistry } from '../providers/provider.registry.js';
@@ -24,6 +24,7 @@ const withTimeout = <T>(promise: Promise<T>, ms: number): Promise<T> =>
 
 @ApiTags('health')
 @Controller('health')
+@Public()
 export class HealthController {
   constructor(
     private readonly health: HealthCheckService,

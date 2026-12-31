@@ -30,6 +30,10 @@ export interface SecurityEventInput {
   meta?: AuditMeta | undefined;
   /** Solo escalares y sin secretos: el catálogo genera los textos a partir de aquí. */
   detail?: AuditDetail | undefined;
+  /** Para reemisiones: mismo id = mismo evento. Por defecto uno nuevo. */
+  eventId?: string | undefined;
+  /** Instante del hecho en ISO 8601; por defecto el de la emisión. */
+  occurredAt?: string | undefined;
 }
 
 /** Actor del evento: explícito, el usuario afectado, el de la request en curso o anónimo. */
@@ -37,6 +41,11 @@ function actorOf(input: SecurityEventInput, ambient: string | undefined): string
   if (input.actor) return input.actor;
   if (input.userId) return `user:${input.userId}`;
   return ambient || 'system:anonymous';
+}
+
+/** Id e instante del evento: los del llamador (reemisión) o uno nuevo, con el instante que ponga el sink. */
+function identityOf({ eventId, occurredAt }: SecurityEventInput) {
+  return { eventId: eventId ?? randomUUID(), ...(occurredAt ? { occurredAt } : {}) };
 }
 
 /**
@@ -98,7 +107,7 @@ export class SecurityAudit {
     const ip = meta ? maskIp(meta.ip) : ambient?.ip;
     const userAgent = meta ? summarizeUserAgent(meta.userAgent) : ambient?.userAgent;
     return {
-      eventId: randomUUID(),
+      ...identityOf(input),
       code: input.code,
       outcome: input.outcome,
       actor: actorOf(input, ambient?.actor),

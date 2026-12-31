@@ -41,8 +41,8 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@konnectere/bff-kit": "npm:@konnectere/konnectere-bff-kit@^1.16.0",
-    "@konnectere/contracts": "npm:@konnectere/konnectere-contracts@^1.16.0",
+    "@konnectere/bff-kit": "npm:@konnectere/konnectere-bff-kit@^2.0.0",
+    "@konnectere/contracts": "npm:@konnectere/konnectere-contracts@~2.0.0",
     "@nestjs/common": "12.7.6",
     "@nestjs/core": "12.7.6",
     "@nestjs/platform-express": "12.7.6",
@@ -51,9 +51,10 @@
     "@nestjs/throttler": "6.8.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "argon2": "^0.45.3",
     "helmet": "9.0.0",
-    "jose": "^6.0.0",
     "ioredis": "6.2.0",
+    "jose": "^6.0.0",
     "nestjs-pino": "5.3.2",
     "openid-client": "6.9.1",
     "pg": "^8.16.0",
@@ -61,8 +62,7 @@
     "pino-http": "11.0.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
-    "zod": "4.6.7",
-    "argon2": "^0.45.3"
+    "zod": "4.6.7"
   },
   "optionalDependencies": {
     "@opentelemetry/api": "1.10.0",

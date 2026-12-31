@@ -10,6 +10,9 @@ import { TerminusModule } from '@nestjs/terminus';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import {
   ProblemDetailsFilter,
+  RATE_LIMIT_STORE,
+  RateLimitGuard,
+  REDIS_CLIENT,
   RequestIdMiddleware,
   SessionModule,
   TelemetryModule,
@@ -40,7 +43,9 @@ import { SessionWrites } from './auth/session-writes.service.js';
 import { IdentityService } from './auth/identity.service.js';
 import { LoginStateService } from './auth/login-state.service.js';
 import { APP_CONFIG, type AppConfig, loadConfig } from './config/app-config.js';
+import { rateLimitStore } from './common/rate-limit-store.js';
 import { LoginEventsService } from './events/login-events.service.js';
+import { createOutboxStore, LOGIN_OUTBOX_STORE } from './events/login-outbox.store.js';
 import { MeController } from './events/me.controller.js';
 import { ServiceJwtGuard } from './internal/service-jwt.guard.js';
 import { INTERNAL_KEYS, ServiceTokenVerifier } from './internal/service-token.verifier.js';
@@ -76,6 +81,16 @@ function internalApiProviders({ internalAuth }: AppConfig): Provider[] {
   return [{ provide: INTERNAL_KEYS, useValue: keys }, ServiceTokenVerifier, ServiceJwtGuard];
 }
 
+/** `@RateLimit` por ruta y outbox de `login_event`, ambos sobre Redis cuando lo hay. */
+function hardeningProviders(): Provider[] {
+  const inject = [{ token: REDIS_CLIENT, optional: true }];
+  return [
+    { provide: APP_GUARD, useClass: RateLimitGuard },
+    { provide: RATE_LIMIT_STORE, inject, useFactory: rateLimitStore },
+    { provide: LOGIN_OUTBOX_STORE, inject, useFactory: createOutboxStore },
+  ];
+}
+
 @Module({})
 export class AppModule implements NestModule {
   static forRoot(options: AppModuleOptions = {}): DynamicModule {
@@ -104,6 +119,7 @@ export class AppModule implements NestModule {
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: APP_GUARD, useClass: ThrottlerGuard },
+        ...hardeningProviders(),
         { provide: APP_FILTER, useClass: ProblemDetailsFilter },
         { provide: HTTP_FETCH, useValue: globalThis.fetch.bind(globalThis) },
         { provide: PERMISSION_MAPPER, useValue: config.permissionMapper ?? null },

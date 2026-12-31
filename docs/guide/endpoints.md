@@ -315,7 +315,7 @@ curl -s -X POST "$AUTH/session/permissions/refresh" \
 ### 10. POST /api/auth/v1/logout
 
 - **Auth:** cookie `knx_sid`. **CSRF:** sí.
-- **Efectos:** destruye la sesión en el store, limpia `knx_sid` y `knx_csrf`, registra `LOGOUT`. Si el proveedor es OIDC con `END_SESSION=true` y el IdP expone `end_session_endpoint`, devuelve la URL de logout del IdP (RP-initiated), con `post_logout_redirect_uri = POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
+- **Efectos:** destruye la sesión en el store (con `jwt` y `REDIS_URL`, anota el `jti` en la denylist), limpia `knx_sid` y `knx_csrf`, registra `LOGOUT` y, en OIDC, revoca en el IdP el refresh token (o el access token) contra su `revocation_endpoint`; si la revocación falla o tarda más de 5 s el logout sigue. Si el proveedor es OIDC con `END_SESSION=true` y el IdP expone `end_session_endpoint`, devuelve la URL de logout del IdP (RP-initiated), con `post_logout_redirect_uri = POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
 - **Respuestas:** `200 { endSessionUrl: string | null }`. `401` sin sesión. `403` CSRF.
 
 ```bash

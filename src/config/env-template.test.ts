@@ -29,6 +29,14 @@ describe('.env.template', () => {
     });
   });
 
+  it('no trae claves de servicio ni identidades: la API interna queda cerrada hasta configurarla', () => {
+    const env = template() as Record<string, string>;
+
+    expect(env['SERVICE_API_KEYS']).toBeUndefined();
+    expect(env['INTERNAL_AUTH_AUDIENCE']).toBe('urn:teko-backoffice:auth-bff');
+    expect(loadConfig(env).internalAuth).toBeUndefined();
+  });
+
   it('vuelve a /auth/logged-out tras el logout, también sin POST_LOGOUT_REDIRECT_URI', () => {
     const { POST_LOGOUT_REDIRECT_URI, ...env } = template() as Record<string, string>;
 

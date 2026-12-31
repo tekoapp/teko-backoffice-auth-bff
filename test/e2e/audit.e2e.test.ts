@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -12,6 +11,7 @@ import {
 import { AdminRepository } from '../../src/admin/admin.repository.js';
 import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/bootstrap.js';
+import { INTERNAL_KEYS } from '../../src/internal/service-token.verifier.js';
 import { Notifier, PasswordService } from '../../src/providers/local.provider.js';
 import { OidcPortFactory } from '../../src/providers/oidc.port.js';
 import { AuthRepository } from '../../src/repository/auth.repository.js';
@@ -22,9 +22,15 @@ import {
   InMemoryAdminRepository,
   InMemoryAuthRepository,
 } from '../support/fakes.js';
+import {
+  ADMIN_CLIENT,
+  internalEnv,
+  SCOPE_ADMIN,
+  serviceToken,
+  testKeyResolver,
+} from '../support/service-auth.js';
 
 const B = '/api/auth/v1';
-const KEY = 'test-service-key';
 const GOOD = 'Correcta-123456!';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36';
 
@@ -48,7 +54,7 @@ interface Harness {
 async function boot(extraEnv: Record<string, string> = {}): Promise<Harness> {
   const env = testEnv({
     RATE_LIMIT_AUTH_MAX: '1000',
-    SERVICE_API_KEYS: `admin-bff:${createHash('sha256').update(KEY).digest('hex')}`,
+    ...internalEnv(),
     ...extraEnv,
   });
   const auth = new InMemoryAuthRepository();
@@ -58,6 +64,8 @@ async function boot(extraEnv: Record<string, string> = {}): Promise<Harness> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot({ env, redis: new FakeRedis() })],
   })
+    .overrideProvider(INTERNAL_KEYS)
+    .useValue(await testKeyResolver())
     .overrideProvider(AuthRepository)
     .useValue(auth)
     .overrideProvider(AdminRepository)
@@ -169,14 +177,15 @@ describe('auditoría de seguridad (eventos por sink)', () => {
     expect(JSON.stringify(h.sink.events)).not.toContain('Nueva-Clave');
   });
 
-  it('API interna: roles, identidades y sesiones salen con actor service:admin-bff y traza', async () => {
+  it('API interna: roles, identidades y sesiones salen con el cliente como actor y traza', async () => {
     const admin = h.app.get(AdminRepository) as InMemoryAdminRepository;
     const role = await admin.createRole({ name: 'auditor', permissionIds: [] });
     await h.auth.linkIdentity(userId, { provider: 'keycloak', subject: 'k-1' });
     const detail = await admin.getUser(userId);
+    const token = await serviceToken({ clientId: ADMIN_CLIENT, scope: SCOPE_ADMIN });
     const call = (method: 'put' | 'delete' | 'post', path: string) =>
       http[method](`${B}/internal${path}`)
-        .set('X-Api-Key', KEY)
+        .set('Authorization', `Bearer ${token}`)
         .set('X-Request-Id', 'trace-admin-0001')
         .send({});
     await call('put', `/users/${userId}/roles/${role.id}`).expect(204);
@@ -190,7 +199,7 @@ describe('auditoría de seguridad (eventos por sink)', () => {
       'IDENTITY_UNLINKED',
       'SESSION_REVOKED',
     ]);
-    expect(h.sink.events.every((e) => e.actor === 'service:admin-bff')).toBe(true);
+    expect(h.sink.events.every((e) => e.actor === `service:${ADMIN_CLIENT}`)).toBe(true);
     expect(h.sink.events.every((e) => e.traceId === 'trace-admin-0001')).toBe(true);
     expect(h.sink.events[0]).toMatchObject({
       resource: `user:${userId}`,
@@ -199,21 +208,16 @@ describe('auditoría de seguridad (eventos por sink)', () => {
     expect(h.sink.events[2]?.detail).toEqual({ provider: 'keycloak' });
   });
 
-  it('endpoints internos de data-audit: M2M con clave de admin-bff', async () => {
-    await http.get(`${B}/internal/data-audit`).expect(401);
-    await http.get(`${B}/internal/data-audit`).set('X-Api-Key', 'otra').expect(401);
-    const ok = await http.get(`${B}/internal/data-audit`).set('X-Api-Key', KEY).expect(200);
-    expect(ok.body).toEqual({ items: [] });
+  it('los endpoints de data-audit no se montan: el kit solo los protege con API key', async () => {
+    await http.get(`${B}/internal/data-audit`).expect(404);
   });
 });
 
 describe('auditoría desactivada por configuración', () => {
-  it('con DATA_AUDIT_ENABLED=false no monta /internal/data-audit y el resto funciona', async () => {
+  it('con DATA_AUDIT_ENABLED=false el resto funciona', async () => {
     const h = await boot({ DATA_AUDIT_ENABLED: 'false' });
     try {
-      const http = request(h.app.getHttpServer());
-      await http.get(`${B}/internal/data-audit`).set('X-Api-Key', KEY).expect(404);
-      await http.get(`${B}/providers`).expect(200);
+      await request(h.app.getHttpServer()).get(`${B}/providers`).expect(200);
     } finally {
       await h.app.close();
     }

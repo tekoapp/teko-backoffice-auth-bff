@@ -9,12 +9,19 @@ import {
   Post,
   Put,
   Query,
-  UseGuards,
+  Req,
+  UseFilters,
 } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import { ServiceAuthGuard } from '@konnectere/bff-kit';
+import { InternalErrorFilter } from '../auth/internal-error.filter.js';
+import { SessionError } from '../auth/session-error.js';
 import { parseOrBadRequest } from '../common/zod.js';
+import {
+  InternalApi,
+  RequireServiceScope,
+  type ServiceRequest,
+} from '../internal/service-jwt.guard.js';
 import { AdminRepository } from './admin.repository.js';
 import {
   createUserBody,
@@ -26,13 +33,18 @@ import {
 } from './admin.dto.js';
 import { AdminService } from './admin.service.js';
 
-/** API interna M2M (`X-Api-Key`) para administrar usuarios. No pasa por sesión de usuario ni CSRF. */
+const ROLES_SCOPE = 'auth-bff:roles.manage';
+
+/**
+ * API interna M2M para administrar usuarios (scope `auth-bff:users.manage`; asignar roles exige además
+ * `auth-bff:roles.manage`). No pasa por sesión de usuario ni CSRF.
+ */
 @ApiTags('internal')
 @Controller('internal')
-@UseGuards(ServiceAuthGuard)
+@InternalApi()
+@RequireServiceScope('auth-bff:users.manage')
+@UseFilters(InternalErrorFilter)
 @SkipThrottle()
-@ApiSecurity('api-key')
-@ApiHeader({ name: 'X-Api-Key', required: true })
 export class InternalUsersController {
   constructor(
     private readonly admin: AdminRepository,
@@ -58,8 +70,12 @@ export class InternalUsersController {
   @ApiOperation({
     summary: 'Crea un usuario local (password temporal o invitación por reset-token)',
   })
-  create(@Body() body: unknown) {
-    return this.service.createUser(parseOrBadRequest(createUserBody, body));
+  create(@Body() body: unknown, @Req() request: ServiceRequest) {
+    const user = parseOrBadRequest(createUserBody, body);
+    if (user.roleIds?.length && !request.service?.scopes.has(ROLES_SCOPE)) {
+      throw new SessionError('SERVICE_FORBIDDEN', 'Asignar roles exige auth-bff:roles.manage', 403);
+    }
+    return this.service.createUser(user);
   }
 
   @Patch('users/:id')
@@ -123,6 +139,7 @@ export class InternalUsersController {
   }
 
   @Put('users/:id/roles/:roleId')
+  @RequireServiceScope(ROLES_SCOPE)
   @HttpCode(204)
   @ApiOperation({ summary: 'Asigna un rol (idempotente)' })
   addRole(@Param('id') id: string, @Param('roleId') roleId: string) {
@@ -130,6 +147,7 @@ export class InternalUsersController {
   }
 
   @Delete('users/:id/roles/:roleId')
+  @RequireServiceScope(ROLES_SCOPE)
   @HttpCode(204)
   @ApiOperation({ summary: 'Quita un rol (idempotente)' })
   removeRole(@Param('id') id: string, @Param('roleId') roleId: string) {

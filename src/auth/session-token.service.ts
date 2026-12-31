@@ -7,7 +7,7 @@ import type { AuthSession } from './auth-session.js';
 import { AuthService } from './auth.service.js';
 import { SessionError, sessionNotFound } from './session-error.js';
 
-/** Token del IdP de una sesión, para el proxy en modo `session-token` (refresh M2M). */
+/** Token del IdP de una sesión, para un BFF con delegación (refresh M2M). */
 export interface SessionTokenResult {
   accessToken: string;
   /** Vencimiento del access token (epoch ms). */
@@ -20,7 +20,8 @@ export const SESSION_TOKEN_REFRESHED = 'SESSION_TOKEN_REFRESHED';
 type Outcome = 'success' | 'failure' | 'denied';
 
 /**
- * Refresh M2M del token de sesión para el proxy en modo `session-token` (`POST /internal/session/refresh`).
+ * Refresh M2M del token de sesión (`POST /internal/session/refresh`). El `userId` que afirma el llamador tiene que
+ * ser el de la sesión; si no, responde igual que si no existiera.
  * Devuelve el access token vigente; si venció o vence dentro de `TOKEN_REFRESH_SKEW_SECONDS` lo refresca con el
  * refresh token del IdP (misma lógica y lock por sesión que `/session`, que persiste sin deslizar su
  * vencimiento (la actividad del usuario la desliza el shell, no un servicio). Con `SESSION_STRATEGY=jwt` la
@@ -39,6 +40,7 @@ export class SessionTokenService {
 
   async forService(
     sid: string,
+    userId: string,
     serviceId: string | undefined,
     meta: RequestMeta,
   ): Promise<SessionTokenResult> {
@@ -51,6 +53,10 @@ export class SessionTokenService {
     const stored = (await this.store.get(sid)) as AuthSession | null;
     if (!stored) {
       record('failure', { reason: 'not_found' });
+      throw sessionNotFound();
+    }
+    if (stored.userId !== userId) {
+      record('denied', { reason: 'user_mismatch' }, stored);
       throw sessionNotFound();
     }
     if (stored.authMethod !== 'oidc') {

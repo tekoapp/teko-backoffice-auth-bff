@@ -26,9 +26,10 @@ export const eventsQuery = z.object({
 });
 
 /**
- * Refresh M2M del token de sesión (proxy en modo `session-token`): `sid` es el valor de la cookie
- * `knx_sid` (id opaco con `redis`, JWE completo con `jwt`, por eso el máximo holgado).
+ * Refresh M2M del token de sesión: `sid` es el valor de la cookie de sesión (id opaco con `redis`, JWE completo
+ * con `jwt`, por eso el máximo holgado) y `userId` el usuario que el llamador dice estar atendiendo.
  */
 export const sessionTokenRefreshBody = z.strictObject({
   sid: z.string().min(16).max(8192),
+  userId: z.string().min(1).max(128),
 });

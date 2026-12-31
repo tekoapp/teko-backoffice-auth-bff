@@ -8,12 +8,13 @@ import {
   Patch,
   Post,
   Put,
-  UseGuards,
+  UseFilters,
 } from '@nestjs/common';
-import { ApiHeader, ApiOperation, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import { ServiceAuthGuard } from '@konnectere/bff-kit';
+import { InternalErrorFilter } from '../auth/internal-error.filter.js';
 import { parseOrBadRequest } from '../common/zod.js';
+import { InternalApi, RequireServiceScope } from '../internal/service-jwt.guard.js';
 import { AdminRepository } from './admin.repository.js';
 import {
   createPermissionBody,
@@ -27,10 +28,10 @@ import {
 /** API interna M2M para roles y permisos de la base de datos de auth. */
 @ApiTags('internal')
 @Controller('internal')
-@UseGuards(ServiceAuthGuard)
+@InternalApi()
+@RequireServiceScope('auth-bff:roles.manage')
+@UseFilters(InternalErrorFilter)
 @SkipThrottle()
-@ApiSecurity('api-key')
-@ApiHeader({ name: 'X-Api-Key', required: true })
 export class InternalRbacController {
   constructor(private readonly admin: AdminRepository) {}
 

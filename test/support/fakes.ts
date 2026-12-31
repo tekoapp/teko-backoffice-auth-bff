@@ -83,7 +83,7 @@ export function fakeJwt(payload: Record<string, unknown>): string {
   return `${enc({ alg: 'none' })}.${enc(payload)}.sig`;
 }
 
-type SigningKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
+export type SigningKey = Awaited<ReturnType<typeof generateKeyPair>>['privateKey'];
 interface TestKeys {
   privateKey: SigningKey;
   jwks: { keys: JWK[] };

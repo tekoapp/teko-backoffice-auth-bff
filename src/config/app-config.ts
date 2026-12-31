@@ -1,7 +1,6 @@
 import {
   originPolicyFromEnv,
   parseCookiePrefix,
-  parseServiceApiKeys,
   permissionMapperFromEnv,
   type CookieSettings,
   type OriginPolicy,
@@ -82,8 +81,13 @@ const envSchema = z.object({
   // Permisos de la fuente `database`: recarga periódica en /session (0 = sólo en login/refresh/recarga forzada).
   PERMISSIONS_DB_RELOAD_SECONDS: z.coerce.number().int().min(0).default(300),
 
-  // API interna M2M: id:sha256hex[,id:sha256hex]
-  SERVICE_API_KEYS: z.string().optional(),
+  // API interna M2M (/internal/*): tokens client_credentials de guardian. Sin tenant ni clientes queda cerrada.
+  INTERNAL_AUTH_ISSUER: z.string().optional(),
+  INTERNAL_AUTH_JWKS_URI: z.string().optional(),
+  INTERNAL_AUTH_AUDIENCE: z.string().optional(),
+  INTERNAL_AUTH_TENANT_ID: z.string().optional(),
+  INTERNAL_AUTH_CLIENT_IDS: list.optional(),
+  INTERNAL_AUTH_SESSION_CLIENT_IDS: list.optional(),
 });
 
 export interface AppConfig {
@@ -117,8 +121,8 @@ export interface AppConfig {
   argon2: { memoryKiB: number; timeCost: number };
   passwordResetUrlTemplate: string;
   providers: ProviderConfig[];
-  /** API keys M2M (`id -> sha256 hex`) de la API interna `/internal/*`. */
-  serviceKeys: ReadonlyMap<string, string>;
+  /** Verificación de los tokens de servicio de `/internal/*`; sin ella esa API responde 401. */
+  internalAuth?: InternalAuthConfig;
   notifier: NotifierConfig;
   /** Dispara eventos de seguridad y sincroniza atributos hacia content (requiere `notifier.kind === 'content'`). */
   contentSecurityEvents: boolean;
@@ -133,6 +137,19 @@ export interface AppConfig {
    */
   permissionMapper?: PermissionMapper;
 }
+
+export interface InternalAuthConfig {
+  issuer: string;
+  jwksUri: string;
+  audience: string;
+  tenantId: string;
+  /** Clientes de guardian que pueden usar la API interna. */
+  clientIds: string[];
+  /** De ellos, los que además pueden pedir el token de una sesión de usuario. */
+  sessionClientIds: string[];
+}
+
+export const INTERNAL_AUTH_AUDIENCE = 'urn:teko-backoffice:auth-bff';
 
 export type NotifierConfig =
   | { kind: 'log'; printLinks: boolean }
@@ -166,14 +183,6 @@ function parseJwtKeys(raw: string | undefined): { kid: string; secret: string }[
         throw new ConfigError('SESSION_JWT_KEYS debe tener el formato kid:secret[,kid:secret]');
       return { kid: part.slice(0, index), secret: part.slice(index + 1) };
     });
-}
-
-function parseKeys(raw: string | undefined): ReadonlyMap<string, string> {
-  try {
-    return parseServiceApiKeys(raw);
-  } catch (error) {
-    throw new ConfigError(error instanceof Error ? error.message : 'SERVICE_API_KEYS inválida');
-  }
 }
 
 function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
@@ -237,6 +246,40 @@ function buildAdminSettings(e: Env): AppConfig['adminSettings'] {
     apiKey: e.ADMIN_API_KEY,
     cacheSeconds: e.SETTINGS_CACHE_SECONDS,
     timeoutMs: e.CONTENT_TIMEOUT_MS,
+  };
+}
+
+/** JWKS del emisor: sin variable, la ruta estándar. En producción solo por https. */
+function jwksUriOf(raw: string | undefined, issuer: string, isProduction: boolean): string {
+  const uri = raw?.trim() || `${stripTrailingSlashes(issuer)}/.well-known/jwks.json`;
+  const protocol = URL.parse(uri)?.protocol;
+  if (protocol === 'https:' || (protocol === 'http:' && !isProduction)) return uri;
+  throw new ConfigError('INTERNAL_AUTH_JWKS_URI debe ser https (http solo fuera de producción)');
+}
+
+function buildInternalAuth(e: Env, isProduction: boolean): InternalAuthConfig | undefined {
+  const tenantId = e.INTERNAL_AUTH_TENANT_ID?.trim();
+  const clientIds = e.INTERNAL_AUTH_CLIENT_IDS ?? [];
+  if (!tenantId && clientIds.length === 0) return undefined;
+  const issuer = e.INTERNAL_AUTH_ISSUER?.trim();
+  if (!issuer || !tenantId || clientIds.length === 0) {
+    throw new ConfigError(
+      'INTERNAL_AUTH_ISSUER, INTERNAL_AUTH_TENANT_ID e INTERNAL_AUTH_CLIENT_IDS se configuran juntas',
+    );
+  }
+  const sessionClientIds = e.INTERNAL_AUTH_SESSION_CLIENT_IDS ?? [];
+  if (sessionClientIds.some((id) => !clientIds.includes(id))) {
+    throw new ConfigError(
+      'INTERNAL_AUTH_SESSION_CLIENT_IDS solo admite clientes de INTERNAL_AUTH_CLIENT_IDS',
+    );
+  }
+  return {
+    issuer,
+    jwksUri: jwksUriOf(e.INTERNAL_AUTH_JWKS_URI, issuer, isProduction),
+    audience: e.INTERNAL_AUTH_AUDIENCE?.trim() || INTERNAL_AUTH_AUDIENCE,
+    tenantId,
+    clientIds,
+    sessionClientIds,
   };
 }
 
@@ -326,7 +369,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     argon2: { memoryKiB: e.ARGON2_MEMORY_KIB, timeCost: e.ARGON2_TIME_COST },
     passwordResetUrlTemplate:
       e.PASSWORD_RESET_URL_TEMPLATE ?? `${appBaseUrl}/auth/reset-password?token={token}`,
-    serviceKeys: parseKeys(e.SERVICE_API_KEYS),
+    ...optional('internalAuth', buildInternalAuth(e, isProduction)),
     permissionsDbReloadSeconds: e.PERMISSIONS_DB_RELOAD_SECONDS,
     providers: parseProviders(providerIds, env, {
       publicApiUrl,

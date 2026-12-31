@@ -3,6 +3,7 @@ import {
   type MiddlewareConsumer,
   Module,
   type NestModule,
+  type Provider,
 } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { TerminusModule } from '@nestjs/terminus';
@@ -14,6 +15,7 @@ import {
   TelemetryModule,
   type RedisLike,
 } from '@konnectere/bff-kit';
+import { createRemoteJWKSet } from 'jose';
 import { LoggerModule } from 'nestjs-pino';
 import {
   pinoHttpOptions,
@@ -40,6 +42,8 @@ import { LoginStateService } from './auth/login-state.service.js';
 import { APP_CONFIG, type AppConfig, loadConfig } from './config/app-config.js';
 import { LoginEventsService } from './events/login-events.service.js';
 import { MeController } from './events/me.controller.js';
+import { ServiceJwtGuard } from './internal/service-jwt.guard.js';
+import { INTERNAL_KEYS, ServiceTokenVerifier } from './internal/service-token.verifier.js';
 import { HealthController } from './health/health.controller.js';
 import {
   HTTP_FETCH,
@@ -65,6 +69,12 @@ export interface AppModuleOptions {
 
 /** Ciclo de vida de la sesión: permisos, escrituras serializadas y casos de uso. */
 const SESSION_PROVIDERS = [SessionPermissions, SessionWrites, AuthService, SessionTokenService];
+
+/** `/internal/*`: JWKS del emisor cacheado por jose (no se consulta a guardian en cada pedido), verificador y guard. */
+function internalApiProviders({ internalAuth }: AppConfig): Provider[] {
+  const keys = internalAuth ? createRemoteJWKSet(new URL(internalAuth.jwksUri)) : null;
+  return [{ provide: INTERNAL_KEYS, useValue: keys }, ServiceTokenVerifier, ServiceJwtGuard];
+}
 
 @Module({})
 export class AppModule implements NestModule {
@@ -98,6 +108,7 @@ export class AppModule implements NestModule {
         { provide: HTTP_FETCH, useValue: globalThis.fetch.bind(globalThis) },
         { provide: PERMISSION_MAPPER, useValue: config.permissionMapper ?? null },
         ...audit.providers,
+        ...internalApiProviders(config),
         {
           provide: AuthRepository,
           inject: [PRISMA_CLIENT],

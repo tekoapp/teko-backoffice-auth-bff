@@ -11,7 +11,7 @@ import { SecurityAudit } from './security-audit.service.js';
 /**
  * Cableado de la auditoría: un solo cliente de Prisma (con `auditPrisma`) compartido por el repositorio, el módulo de
  * auditoría y el job de ancla. Todo es opcional por DATA_AUDIT_* / AUDIT_EVENTS_*: apagado no monta interceptor,
- * endpoints, relay ni despachador, y `SecurityAudit` queda sin sink (no emite).
+ * relay ni despachador, y `SecurityAudit` queda sin sink (no emite).
  */
 export function auditWiring(
   env: Record<string, string | undefined>,
@@ -19,7 +19,14 @@ export function auditWiring(
 ): { imports: DynamicModule[]; providers: Provider[] } {
   const prisma = createPrismaClient(databaseUrl);
   return {
-    imports: [DataAuditModule.forRoot({ client: prisma, config: dataAuditConfigFromEnv(env) })],
+    // Sin `/internal/data-audit/*`: el kit solo sabe protegerlos con API keys, que este servicio ya no acepta.
+    imports: [
+      DataAuditModule.forRoot({
+        client: prisma,
+        config: dataAuditConfigFromEnv(env),
+        endpoints: false,
+      }),
+    ],
     providers: [
       { provide: PRISMA_CLIENT, useValue: prisma },
       { provide: AUDIT_ANCHOR_INTERVAL, useValue: anchorIntervalFromEnv(env) },

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -6,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AdminRepository } from '../../src/admin/admin.repository.js';
 import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/bootstrap.js';
+import { INTERNAL_KEYS } from '../../src/internal/service-token.verifier.js';
 import { Notifier } from '../../src/providers/local.provider.js';
 import { OidcPortFactory } from '../../src/providers/oidc.port.js';
 import { AuthRepository } from '../../src/repository/auth.repository.js';
@@ -16,10 +16,16 @@ import {
   InMemoryAdminRepository,
   InMemoryAuthRepository,
 } from '../support/fakes.js';
+import {
+  ADMIN_CLIENT,
+  internalEnv,
+  SCOPE_ADMIN,
+  serviceToken,
+  testKeyResolver,
+} from '../support/service-auth.js';
 
 const B = '/api/auth/v1/internal';
-const KEY = 'test-service-key';
-const hash = createHash('sha256').update(KEY).digest('hex');
+let AUTHORIZATION = '';
 const GOOD = 'Correcta-123456!';
 
 interface Harness {
@@ -33,7 +39,7 @@ interface Harness {
 
 async function boot(strategy: 'redis' | 'jwt'): Promise<Harness> {
   const env = testEnv({
-    SERVICE_API_KEYS: `admin-bff:${hash}`,
+    ...internalEnv(),
     ...(strategy === 'jwt'
       ? { SESSION_STRATEGY: 'jwt', SESSION_JWT_KEYS: `k1:${JWT_KEY}`, REDIS_URL: '' }
       : {}),
@@ -46,6 +52,8 @@ async function boot(strategy: 'redis' | 'jwt'): Promise<Harness> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot({ env, ...(strategy === 'redis' ? { redis } : {}) })],
   })
+    .overrideProvider(INTERNAL_KEYS)
+    .useValue(await testKeyResolver())
     .overrideProvider(AuthRepository)
     .useValue(auth)
     .overrideProvider(AdminRepository)
@@ -71,22 +79,23 @@ async function boot(strategy: 'redis' | 'jwt'): Promise<Harness> {
 describe.each(['redis', 'jwt'] as const)('API interna de admin (sesión %s)', (strategy) => {
   let h: Harness;
   let http: ReturnType<typeof request>;
-  const get = (path: string) => http.get(`${B}${path}`).set('X-Api-Key', KEY);
+  const get = (path: string) => http.get(`${B}${path}`).set('Authorization', AUTHORIZATION);
   const post = (path: string, body?: object) =>
     http
       .post(`${B}${path}`)
-      .set('X-Api-Key', KEY)
+      .set('Authorization', AUTHORIZATION)
       .send(body ?? {});
   const put = (path: string, body?: object) =>
     http
       .put(`${B}${path}`)
-      .set('X-Api-Key', KEY)
+      .set('Authorization', AUTHORIZATION)
       .send(body ?? {});
   const patch = (path: string, body: object) =>
-    http.patch(`${B}${path}`).set('X-Api-Key', KEY).send(body);
-  const del = (path: string) => http.delete(`${B}${path}`).set('X-Api-Key', KEY);
+    http.patch(`${B}${path}`).set('Authorization', AUTHORIZATION).send(body);
+  const del = (path: string) => http.delete(`${B}${path}`).set('Authorization', AUTHORIZATION);
 
   beforeEach(async () => {
+    AUTHORIZATION = `Bearer ${await serviceToken({ clientId: ADMIN_CLIENT, scope: SCOPE_ADMIN })}`;
     h = await boot(strategy);
     http = request(h.app.getHttpServer());
   });
@@ -94,10 +103,10 @@ describe.each(['redis', 'jwt'] as const)('API interna de admin (sesión %s)', (s
     await h.app.close();
   });
 
-  it('exige X-Api-Key válida (problem+json 401)', async () => {
+  it('exige un token de servicio (problem+json 401)', async () => {
     const none = await http.get(`${B}/users`).expect(401);
     expect(none.headers['content-type']).toContain('application/problem+json');
-    await http.get(`${B}/users`).set('X-Api-Key', 'otra').expect(401);
+    await http.get(`${B}/users`).set('Authorization', 'Bearer otra').expect(401);
     await http.get(`${B}/roles`).expect(401);
     await get('/users').expect(200);
   });

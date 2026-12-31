@@ -17,19 +17,19 @@ Referencia de **todos** los endpoints HTTP del BFF, extraída de los controllers
 | Seguridad HTTP          | `helmet`; `x-powered-by` deshabilitado. CORS **cerrado a propósito**: el shell se sirve del mismo origen vía ingress.                                                                                                                                                                                                                                                               |
 | Sesión                  | Cookie `knx_sid` (`<COOKIE_PREFIX>_sid`; httpOnly, `SameSite=Lax`). Sólo el servidor la lee; la sesión vive en Redis (`SESSION_STRATEGY=redis`) o en una cookie JWE (`jwt`).                                                                                                                                                                                                        |
 | CSRF                    | Origen + double-submit en `/refresh`, `/session/permissions/refresh` y `/logout` (`CsrfGuard`): `Origin` del propio host o de `ALLOWED_ORIGINS`/`APP_BASE_URL` (o, sin `Origin`, `Sec-Fetch-Site: same-origin`), y la cookie CSRF (`__Host-knx_csrf` con `COOKIE_SECURE=true`; `knx_csrf` en http local) igual al header `X-CSRF-Token`. Rechazo: **403** y evento `CSRF_REJECTED`. |
-| M2M                     | Header `X-Api-Key` validado por `ServiceAuthGuard` contra los hashes SHA-256 de `SERVICE_API_KEYS`. Sin key: **401** `API key requerida`; key inválida: **401** `API key inválida`. La API interna no lleva CSRF ni rate limit (`@SkipThrottle`).                                                                                                                                   |
+| M2M                     | `Authorization: Bearer <token client_credentials de guardian>` con el scope de la ruta (ver [configuracion.md](./configuracion.md#5-api-interna-m2m)). **401** `INVALID_SERVICE_TOKEN`, **403** `SERVICE_FORBIDDEN`. Sin CSRF ni rate limit.                                                                                                                                        |
 | Rate limit              | Por IP (`RATE_LIMIT_MAX` por `RATE_LIMIT_TTL_SECONDS`, por defecto 300/60 s). Las rutas `login`, `callback` y `password` usan además `RATE_LIMIT_AUTH_MAX` (20/60 s). Exceso: **429**.                                                                                                                                                                                              |
 | Versionado de escritura | **Este BFF no usa `If-Match` ni `version`** (sólo los BFF de CRM). Las precondiciones son por estado (p. ej. token de reset de un solo uso).                                                                                                                                                                                                                                        |
-| Permisos                | Los endpoints de sesión no piden permiso de negocio: sólo sesión válida. Los `internal/*` son M2M (`X-Api-Key`), sin permiso por rol.                                                                                                                                                                                                                                               |
+| Permisos                | Los endpoints de sesión no piden permiso de negocio: sólo sesión válida. Los `internal/*` son M2M, con scope por operación.                                                                                                                                                                                                                                                         |
 
 > Las respuestas de ejemplo usan IDs y correos ficticios (`example.test`). Los valores de `<SID>`, `<CSRF>` y
-> `<API_KEY>` son placeholders: no usar secretos reales en documentación.
+> `<TOKEN>` son placeholders: no usar secretos reales en documentación.
 
 Variables usadas en los ejemplos:
 
 ```bash
 export AUTH=http://localhost:3201/api/auth/v1
-export API_KEY='<API_KEY>'          # clave del consumidor M2M (su SHA-256 va en SERVICE_API_KEYS)
+export SERVICE_TOKEN='<TOKEN>'    # client_credentials de guardian, audiencia urn:teko-backoffice:auth-bff
 export SID='<SID>'                  # valor de la cookie knx_sid
 export CSRF='<CSRF>'                # valor de la cookie knx_csrf (igual al header X-CSRF-Token)
 export ORIGIN=http://localhost:5173 # APP_BASE_URL: las mutaciones con sesión mandan Origin como un navegador
@@ -53,7 +53,7 @@ export ORIGIN=http://localhost:5173 # APP_BASE_URL: las mutaciones con sesión m
 
 **Health** 12. [GET /health](#12-get-apiauthv1health) 13. [GET /health/ready](#13-get-apiauthv1healthready)
 
-**API interna M2M (`X-Api-Key`)** 14. [GET /internal/users](#14-get-apiauthv1internalusers) 15. [GET /internal/users/:id](#15-get-apiauthv1internalusersid) 16. [POST /internal/users](#16-post-apiauthv1internalusers) 17. [PATCH /internal/users/:id](#17-patch-apiauthv1internalusersid) 18. [POST /internal/users/:id/enable](#18-post-apiauthv1internalusersidenable) 19. [POST /internal/users/:id/disable](#19-post-apiauthv1internalusersiddisable) 20. [POST /internal/users/:id/unlock](#20-post-apiauthv1internalusersidunlock) 21. [POST /internal/users/:id/force-reset](#21-post-apiauthv1internalusersidforce-reset) 22. [POST /internal/users/:id/sessions/revoke](#22-post-apiauthv1internalusersidsessionsrevoke) 23. [DELETE /internal/users/:id/identities/:identityId](#23-delete-apiauthv1internalusersididentitiesidentityid) 24. [PUT /internal/users/:id/roles/:roleId](#24-put-apiauthv1internalusersidrolesroleid) 25. [DELETE /internal/users/:id/roles/:roleId](#25-delete-apiauthv1internalusersidrolesroleid) 26. [GET /internal/login-events](#26-get-apiauthv1internallogin-events) 27. [GET /internal/roles](#27-get-apiauthv1internalroles) 28. [GET /internal/roles/:id](#28-get-apiauthv1internalrolesid) 29. [POST /internal/roles](#29-post-apiauthv1internalroles) 30. [PATCH /internal/roles/:id](#30-patch-apiauthv1internalrolesid) 31. [DELETE /internal/roles/:id](#31-delete-apiauthv1internalrolesid) 32. [PUT /internal/roles/:id/permissions](#32-put-apiauthv1internalrolesidpermissions) 33. [PUT /internal/roles/:id/permissions/:permissionId](#33-put-apiauthv1internalrolesidpermissionspermissionid) 34. [DELETE /internal/roles/:id/permissions/:permissionId](#34-delete-apiauthv1internalrolesidpermissionspermissionid) 35. [GET /internal/permissions](#35-get-apiauthv1internalpermissions) 36. [POST /internal/permissions](#36-post-apiauthv1internalpermissions) 37. [PATCH /internal/permissions/:id](#37-patch-apiauthv1internalpermissionsid) 38. [DELETE /internal/permissions/:id](#38-delete-apiauthv1internalpermissionsid) 39. [POST /internal/session/refresh](#39-post-apiauthv1internalsessionrefresh)
+**API interna M2M** 14. [GET /internal/users](#14-get-apiauthv1internalusers) 15. [GET /internal/users/:id](#15-get-apiauthv1internalusersid) 16. [POST /internal/users](#16-post-apiauthv1internalusers) 17. [PATCH /internal/users/:id](#17-patch-apiauthv1internalusersid) 18. [POST /internal/users/:id/enable](#18-post-apiauthv1internalusersidenable) 19. [POST /internal/users/:id/disable](#19-post-apiauthv1internalusersiddisable) 20. [POST /internal/users/:id/unlock](#20-post-apiauthv1internalusersidunlock) 21. [POST /internal/users/:id/force-reset](#21-post-apiauthv1internalusersidforce-reset) 22. [POST /internal/users/:id/sessions/revoke](#22-post-apiauthv1internalusersidsessionsrevoke) 23. [DELETE /internal/users/:id/identities/:identityId](#23-delete-apiauthv1internalusersididentitiesidentityid) 24. [PUT /internal/users/:id/roles/:roleId](#24-put-apiauthv1internalusersidrolesroleid) 25. [DELETE /internal/users/:id/roles/:roleId](#25-delete-apiauthv1internalusersidrolesroleid) 26. [GET /internal/login-events](#26-get-apiauthv1internallogin-events) 27. [GET /internal/roles](#27-get-apiauthv1internalroles) 28. [GET /internal/roles/:id](#28-get-apiauthv1internalrolesid) 29. [POST /internal/roles](#29-post-apiauthv1internalroles) 30. [PATCH /internal/roles/:id](#30-patch-apiauthv1internalrolesid) 31. [DELETE /internal/roles/:id](#31-delete-apiauthv1internalrolesid) 32. [PUT /internal/roles/:id/permissions](#32-put-apiauthv1internalrolesidpermissions) 33. [PUT /internal/roles/:id/permissions/:permissionId](#33-put-apiauthv1internalrolesidpermissionspermissionid) 34. [DELETE /internal/roles/:id/permissions/:permissionId](#34-delete-apiauthv1internalrolesidpermissionspermissionid) 35. [GET /internal/permissions](#35-get-apiauthv1internalpermissions) 36. [POST /internal/permissions](#36-post-apiauthv1internalpermissions) 37. [PATCH /internal/permissions/:id](#37-patch-apiauthv1internalpermissionsid) 38. [DELETE /internal/permissions/:id](#38-delete-apiauthv1internalpermissionsid) 39. [POST /internal/session/refresh](#39-post-apiauthv1internalsessionrefresh)
 
 ---
 
@@ -418,9 +418,14 @@ curl -s -o /dev/null -w '%{http_code}\n' "$AUTH/health/ready"
 
 ## API interna M2M (`/internal/*`)
 
-Todos estos endpoints usan `@UseGuards(ServiceAuthGuard)`, `@SkipThrottle()` y **header `X-Api-Key` obligatorio**. No llevan CSRF ni cookie. Consumidores actuales: `teko-backoffice-admin-bff` (`AUTH_SERVICE_API_KEY`). La identidad del llamador queda en `request.service.id`, pero **no hay permisos por recurso dentro de la API interna**: quien tenga la clave puede todo lo que exponen estos endpoints. Tratar la clave como secreto de alto privilegio.
+Todos estos endpoints exigen un token de servicio de guardian (`Authorization: Bearer`). No llevan CSRF ni cookie. Scope por
+área: `auth-bff:users.manage` (`users*`, `login-events`), `auth-bff:roles.manage` (`roles*`, `permissions*`, y además para
+asignar o quitar roles a un usuario, incluido `roleIds` en el alta) y `auth-bff:session.refresh` (`session/refresh`).
+Hoy no hay consumidor de usuarios ni roles; core-bff solo tiene `session.refresh`.
 
-Errores comunes de todos los endpoints `internal/*`: `401` (`API key requerida` / `API key inválida`; también si `SERVICE_API_KEYS` está vacío), `400` (uuid o body inválido), `404` (recurso inexistente), `409` (duplicado), `422` (referencia inexistente o política de contraseña).
+Errores comunes de todos los endpoints `internal/*`: `401` (`INVALID_SERVICE_TOKEN`, también si la API interna no está
+configurada), `403` (`SERVICE_FORBIDDEN`), `400` (uuid o body inválido), `404` (recurso inexistente), `409` (duplicado),
+`422` (referencia inexistente o política de contraseña).
 
 ### 14. GET /api/auth/v1/internal/users
 
@@ -436,7 +441,7 @@ Errores comunes de todos los endpoints `internal/*`: `401` (`API key requerida` 
 - **Respuestas:** `200 { items: UserSummary[], nextCursor }`. `UserSummary`: `id`, `email`, `username`, `displayName`, `status`, `lockedUntil`, `createdAt`, `providers` (ids de proveedor), `roles` (`{id,name}`).
 
 ```bash
-curl -s "$AUTH/internal/users?status=ACTIVE&limit=2" -H "X-Api-Key: $API_KEY"
+curl -s "$AUTH/internal/users?status=ACTIVE&limit=2" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -464,7 +469,7 @@ curl -s "$AUTH/internal/users?status=ACTIVE&limit=2" -H "X-Api-Key: $API_KEY"
 - **Respuestas:** `200 UserDetail`: resumen + `avatarUrl`, `failedAttempts`, `hasPassword` (booleano; el hash **no** se devuelve), `updatedAt`, `identities` (`id`, `provider`, `subject`, `email`, `createdAt`), `roles` (`{id,name}`) y `permissions` (efectivos, ordenados, deducidos de los roles). `400` uuid inválido. `404` `Usuario no encontrado`.
 
 ```bash
-curl -s "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d" -H "X-Api-Key: $API_KEY"
+curl -s "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -510,7 +515,7 @@ curl -s "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d" -H "X-Api-Ke
 
 ```bash
 curl -s -X POST "$AUTH/internal/users" \
-  -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"email":"nuevo.usuario@example.test","displayName":"Nuevo Usuario","invite":true,"roleIds":["0195e100-0000-7000-8000-000000000010"]}'
 ```
 
@@ -540,7 +545,7 @@ curl -s -X POST "$AUTH/internal/users" \
 
 ```bash
 curl -s -X PATCH "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d" \
-  -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"displayName":"Ana P. Rodríguez"}'
 ```
 
@@ -569,7 +574,7 @@ curl -s -X PATCH "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d" \
 - **Efecto:** `status = ACTIVE`. **Respuesta:** `204`. `404` si no existe.
 
 ```bash
-curl -i -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/enable" -H "X-Api-Key: $API_KEY"
+curl -i -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/enable" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -582,7 +587,7 @@ HTTP/1.1 204 No Content
 - **Respuesta:** `200 { "sessionsRevoked": number | null }`. `null` si `SESSION_STRATEGY=jwt` (no hay revocación server-side; el cliente conserva la cookie hasta vencer).
 
 ```bash
-curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/disable" -H "X-Api-Key: $API_KEY"
+curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/disable" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -594,7 +599,7 @@ curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/disab
 - **Efecto:** pone `failedAttempts = 0` y `lockedUntil = null`. **Respuesta:** `204`.
 
 ```bash
-curl -i -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/unlock" -H "X-Api-Key: $API_KEY"
+curl -i -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/unlock" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -616,7 +621,7 @@ HTTP/1.1 204 No Content
 
 ```bash
 curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/force-reset" \
-  -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' -d '{"revokeSessions":true}'
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H 'Content-Type: application/json' -d '{"revokeSessions":true}'
 ```
 
 ```json
@@ -629,7 +634,7 @@ curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/force
 - **Respuesta:** `200 { "revoked": number }`. `409` `La estrategia de sesión jwt no permite revocar sesiones del lado servidor; usar SESSION_STRATEGY=redis`. `404` usuario.
 
 ```bash
-curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/sessions/revoke" -H "X-Api-Key: $API_KEY"
+curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/sessions/revoke" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -643,7 +648,7 @@ curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/sessi
 - **Respuesta:** `204`. `404` `Identidad no encontrada`.
 
 ```bash
-curl -i -X DELETE "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/identities/0195f700-0000-7000-8000-0000000000b1" -H "X-Api-Key: $API_KEY"
+curl -i -X DELETE "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/identities/0195f700-0000-7000-8000-0000000000b1" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -656,7 +661,7 @@ HTTP/1.1 204 No Content
 - **Respuesta:** `204`. `404` usuario; `422` rol inexistente.
 
 ```bash
-curl -i -X PUT "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/roles/0195e100-0000-7000-8000-000000000010" -H "X-Api-Key: $API_KEY"
+curl -i -X PUT "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/roles/0195e100-0000-7000-8000-000000000010" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -669,7 +674,7 @@ HTTP/1.1 204 No Content
 - **Respuesta:** `204`.
 
 ```bash
-curl -i -X DELETE "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/roles/0195e100-0000-7000-8000-000000000010" -H "X-Api-Key: $API_KEY"
+curl -i -X DELETE "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/roles/0195e100-0000-7000-8000-000000000010" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -693,7 +698,7 @@ HTTP/1.1 204 No Content
 - **Respuesta:** `200 { items, nextCursor }`. Cada item: `id`, `subject`, `type`, `provider`, `method`, `ip`, `userAgent`, `requestId`, `createdAt`.
 
 ```bash
-curl -s "$AUTH/internal/login-events?type=LOGIN_FAILED&limit=5&from=2026-12-01T00:00:00Z" -H "X-Api-Key: $API_KEY"
+curl -s "$AUTH/internal/login-events?type=LOGIN_FAILED&limit=5&from=2026-12-01T00:00:00Z" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -720,7 +725,7 @@ curl -s "$AUTH/internal/login-events?type=LOGIN_FAILED&limit=5&from=2026-12-01T0
 - **Respuesta:** `200 { items: Role[] }`. `Role`: `id`, `name`, `description`, `createdAt`, `userCount`, `permissions` (`{id,name,description,createdAt}`).
 
 ```bash
-curl -s "$AUTH/internal/roles" -H "X-Api-Key: $API_KEY"
+curl -s "$AUTH/internal/roles" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -750,7 +755,7 @@ curl -s "$AUTH/internal/roles" -H "X-Api-Key: $API_KEY"
 - **Respuesta:** `200 Role`. `404` `Rol no encontrado`.
 
 ```bash
-curl -s "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010" -H "X-Api-Key: $API_KEY"
+curl -s "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -777,7 +782,7 @@ curl -s "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010" -H "X-Api-Ke
 - **Respuestas:** `201 Role`. `409` `name: valor duplicado`. `422` permiso inexistente.
 
 ```bash
-curl -s -X POST "$AUTH/internal/roles" -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' \
+curl -s -X POST "$AUTH/internal/roles" -H "Authorization: Bearer $SERVICE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"crm-supervisor","description":"Supervisa pipelines","permissionIds":["0195e200-0000-7000-8000-000000000020"]}'
 ```
 
@@ -805,7 +810,7 @@ curl -s -X POST "$AUTH/internal/roles" -H "X-Api-Key: $API_KEY" -H 'Content-Type
 - **Respuestas:** `200 Role`. `409` nombre duplicado. `404`.
 
 ```bash
-curl -s -X PATCH "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000011" -H "X-Api-Key: $API_KEY" \
+curl -s -X PATCH "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000011" -H "Authorization: Bearer $SERVICE_TOKEN" \
   -H 'Content-Type: application/json' -d '{"description":null}'
 ```
 
@@ -826,7 +831,7 @@ curl -s -X PATCH "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000011" -H 
 - **Respuesta:** `204`. `404` `Rol no encontrado`.
 
 ```bash
-curl -i -X DELETE "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000011" -H "X-Api-Key: $API_KEY"
+curl -i -X DELETE "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000011" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -841,7 +846,7 @@ HTTP/1.1 204 No Content
 
 ```bash
 curl -s -X PUT "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010/permissions" \
-  -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $SERVICE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"permissionIds":["0195e200-0000-7000-8000-000000000020","0195e200-0000-7000-8000-000000000021"]}'
 ```
 
@@ -874,7 +879,7 @@ curl -s -X PUT "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010/permis
 - **Efecto:** agrega un permiso al rol (idempotente). **Respuesta:** `204`. `404` rol o permiso; `422` referencia.
 
 ```bash
-curl -i -X PUT "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010/permissions/0195e200-0000-7000-8000-000000000021" -H "X-Api-Key: $API_KEY"
+curl -i -X PUT "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010/permissions/0195e200-0000-7000-8000-000000000021" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -886,7 +891,7 @@ HTTP/1.1 204 No Content
 - **Efecto:** quita un permiso del rol (idempotente). **Respuesta:** `204`.
 
 ```bash
-curl -i -X DELETE "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010/permissions/0195e200-0000-7000-8000-000000000021" -H "X-Api-Key: $API_KEY"
+curl -i -X DELETE "$AUTH/internal/roles/0195e100-0000-7000-8000-000000000010/permissions/0195e200-0000-7000-8000-000000000021" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -898,7 +903,7 @@ HTTP/1.1 204 No Content
 - **Respuesta:** `200 { items: Permission[] }`. `Permission`: `id`, `name`, `description`, `createdAt`.
 
 ```bash
-curl -s "$AUTH/internal/permissions" -H "X-Api-Key: $API_KEY"
+curl -s "$AUTH/internal/permissions" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```json
@@ -920,7 +925,7 @@ curl -s "$AUTH/internal/permissions" -H "X-Api-Key: $API_KEY"
 - **Respuestas:** `201 Permission`. `400` formato inválido (`formato inválido: debe ser modulo:recurso.accion o platform:admin`). `409` duplicado.
 
 ```bash
-curl -s -X POST "$AUTH/internal/permissions" -H "X-Api-Key: $API_KEY" -H 'Content-Type: application/json' \
+curl -s -X POST "$AUTH/internal/permissions" -H "Authorization: Bearer $SERVICE_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"crm:pipelines.write","description":"Editar pipelines"}'
 ```
 
@@ -939,7 +944,7 @@ curl -s -X POST "$AUTH/internal/permissions" -H "X-Api-Key: $API_KEY" -H 'Conten
 - **Respuestas:** `200 Permission`. `400` formato o `sin cambios`. `409` duplicado. `404`.
 
 ```bash
-curl -s -X PATCH "$AUTH/internal/permissions/0195e200-0000-7000-8000-000000000030" -H "X-Api-Key: $API_KEY" \
+curl -s -X PATCH "$AUTH/internal/permissions/0195e200-0000-7000-8000-000000000030" -H "Authorization: Bearer $SERVICE_TOKEN" \
   -H 'Content-Type: application/json' -d '{"description":"Editar pipelines y etapas"}'
 ```
 
@@ -958,7 +963,7 @@ curl -s -X PATCH "$AUTH/internal/permissions/0195e200-0000-7000-8000-00000000003
 - **Respuesta:** `204`. `404`.
 
 ```bash
-curl -i -X DELETE "$AUTH/internal/permissions/0195e200-0000-7000-8000-000000000030" -H "X-Api-Key: $API_KEY"
+curl -i -X DELETE "$AUTH/internal/permissions/0195e200-0000-7000-8000-000000000030" -H "Authorization: Bearer $SERVICE_TOKEN"
 ```
 
 ```http
@@ -967,44 +972,18 @@ HTTP/1.1 204 No Content
 
 ### 39. POST /api/auth/v1/internal/session/refresh
 
-- **Para qué:** el BFF proxy en modo `session-token` obtiene el access token del IdP de la sesión del usuario para reenviarlo al
-  core (contrato de `bff-proxy.md` §4 de konnectere-platform). Guard: `@ServiceToService()` (`X-Api-Key`, sin CSRF ni cookie).
-- **Body:** `{ "sid": string }` (16 a 8192 caracteres; el valor de la cookie `knx_sid`, opaco con `redis` o JWE con `jwt`). Sin
-  propiedades extra.
-- **Efecto:** si al token le quedan más de `TOKEN_REFRESH_SKEW_SECONDS`, lo devuelve; si no, lo refresca con el refresh token del
-  IdP y persiste la sesión (sin deslizar su vencimiento; con `jwt` no se puede persistir y el proxy cachea). Audita
-  `SESSION_TOKEN_REFRESHED`.
-- **Respuesta:** `200 { accessToken, accessTokenExpiresAt }` (epoch ms) con `Cache-Control: no-store`. Errores
-  `application/problem+json` con `code`: `400` `INVALID_REQUEST` (body) o `SESSION_WITHOUT_IDP_TOKEN` (proveedor `local`);
-  `401` `INVALID_API_KEY`, `SESSION_NOT_FOUND`, `SESSION_NO_REFRESH_TOKEN` o `SESSION_REFRESH_REJECTED` (la sesión se
-  destruye, solo ante un rechazo explícito como `invalid_grant`); `503` `IDP_UNAVAILABLE` (el IdP no responde o falla: la
-  sesión se conserva). Sin rate limit por IP (como todo `/internal/*`).
+- **Para qué:** un BFF con delegación obtiene el access token del IdP de la sesión que está atendiendo (core-bff lo canjea
+  después por uno para el core). Scope `auth-bff:session.refresh` y cliente en `INTERNAL_AUTH_SESSION_CLIENT_IDS`.
+- **Body:** `{ "sid": string, "userId": string }`, sin propiedades extra.
+- **Contrato, errores y reglas de delegación:** [configuracion.md §5.1](./configuracion.md#51-refresh-del-token-de-sesión-para-un-bff).
 
 ```bash
-curl -s -X POST "$AUTH/internal/session/refresh" -H "X-Api-Key: $API_KEY" \
-  -H "Content-Type: application/json" -d '{"sid":"<KNX_SID>"}'
+curl -s -X POST "$AUTH/internal/session/refresh" -H "Authorization: Bearer $SERVICE_TOKEN" \
+  -H "Content-Type: application/json" -d '{"sid":"<SID>","userId":"<USER_ID>"}'
 ```
 
 ```json
 { "accessToken": "eyJhbGciOi...", "accessTokenExpiresAt": 1797000000000 }
-```
-
----
-
-## Auditoría de datos (montada por `@konnectere/bff-kit`)
-
-Se montan solo con `DATA_AUDIT_ENABLED=true`. Son M2M (`@Public()` + `ServiceAuthGuard`, header `X-Api-Key`; sin CSRF ni sesión) y los consume admin-bff, que los usa para verificar la integridad de esta fuente. No están en el conteo de 39. Errores: `401` (clave ausente o inválida), `400` (parámetro inválido).
-
-| Método y ruta                                                     | Descripción                                                                                                                                                                                                                         |
-| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/auth/v1/internal/data-audit`                            | Cambios de `data_audit_log`, más recientes primero. Query: `table`, `recordId`, `actor`, `traceId`, `from`, `to`, `before` (seq, para paginar hacia atrás), `limit` (máx. 500). Responde `{ items: DataChange[], nextBefore? }`.    |
-| `GET /api/auth/v1/internal/data-audit/records/:table/:id/history` | Historial de un registro con el diff campo a campo de cada versión (`{ source, table, recordId, versions }`).                                                                                                                       |
-| `POST /api/auth/v1/internal/data-audit/verify`                    | Body opcional `{ table, recordId, fromSeq }` (`table` y `recordId` van juntos). Sin ellos verifica la cadena global, las cadenas por registro y las filas vivas. Responde `{ source, scope, ok, checked, failure?, brokenAtSeq? }`. |
-
-Los valores de `password_hash` nunca aparecen (redactados). Ejemplo:
-
-```bash
-curl -s -H "X-Api-Key: $KEY" "http://localhost:3201/api/auth/v1/internal/data-audit?table=user&limit=2"
 ```
 
 ---

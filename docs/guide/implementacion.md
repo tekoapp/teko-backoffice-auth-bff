@@ -40,7 +40,7 @@ Editar `.env`:
 
 - `AUTH_GUARDIAN_CLIENT_SECRET` con el secreto del cliente `teko-backoffice`.
 - `LOGIN_STATE_SECRET` con 32 bytes en base64 (el de la plantilla es sólo para dev).
-- `SERVICE_API_KEYS` con el hash del consumidor de desarrollo (ver sección 5).
+- `INTERNAL_AUTH_TENANT_ID`, `INTERNAL_AUTH_CLIENT_IDS` e `INTERNAL_AUTH_SESSION_CLIENT_IDS` (ver sección 5).
 
 ### 2.3 Migrar y sembrar
 
@@ -130,7 +130,7 @@ k8s/
 
 ### 4.2 Secret (fuera del repo)
 
-El Job y el Deployment leen `teko-backoffice-auth-bff-secrets`. Crear el Secret a partir de las claves de `k8s/base/secret.example.yaml`: `DATABASE_URL`, `REDIS_URL`, `LOGIN_STATE_SECRET`, `SERVICE_API_KEYS`, y las variables `AUTH_<ID>_*` de cada proveedor (incluido `CLIENT_SECRET`). **No commitear valores.** Los secrets los carga el responsable del entorno.
+El Job y el Deployment leen `teko-backoffice-auth-bff-secrets`. Crear el Secret a partir de las claves de `k8s/base/secret.example.yaml`: `DATABASE_URL`, `REDIS_URL`, `LOGIN_STATE_SECRET`, `INTERNAL_AUTH_*`, y las variables `AUTH_<ID>_*` de cada proveedor (incluido `CLIENT_SECRET`). **No commitear valores.** Los secrets los carga el responsable del entorno.
 
 ### 4.3 Render y revisión
 
@@ -159,39 +159,26 @@ Los Deployments declaran límites de recursos, `securityContext` restrictivo y H
 
 ## 5. Integrarse con otro BFF por M2M
 
-El tráfico BFF → BFF usa **`X-Api-Key`** (`ServiceAuthGuard`). `client_credentials` sólo aparece en llamadas salientes a un IdP o a un endpoint de permisos, no entre BFF.
+El tráfico BFF → BFF usa **identidades de guardian** (`client_credentials`, o token exchange cuando hay un usuario). No
+hay claves de servicio.
 
-Ejemplo: `teko-backoffice-admin-bff` consume `/internal/*` de auth.
-
-1. **Elegir un id** de servicio, por ejemplo `admin-bff`.
-2. **Generar la clave** y su hash sin dejarla en el historial:
+1. **Crear el cliente** en guardian (confidencial, grant `client_credentials`), con la audiencia
+   `urn:teko-backoffice:auth-bff` y **solo** los scopes que necesita (`auth-bff:users.manage`, `auth-bff:roles.manage`).
+2. **Habilitarlo** en auth-bff: agregar su `client_id` a `INTERNAL_AUTH_CLIENT_IDS`. `INTERNAL_AUTH_SESSION_CLIENT_IDS`
+   es solo para los BFF que necesitan el token de una sesión.
+3. **Cargar el secreto** como variable del consumidor. Se rota en guardian con gracia.
+4. **Probar**:
    ```bash
-   read -rs KEY && printf '%s' "$KEY" | sha256sum | cut -d' ' -f1 && unset KEY
+   TOKEN=$(curl -s -u "$CLIENT_ID:$CLIENT_SECRET" "$ISSUER/oauth2/token" \
+     -d grant_type=client_credentials -d scope=auth-bff:roles.manage \
+     -d audience=urn:teko-backoffice:auth-bff | jq -r .access_token)
+   curl -s "$AUTH/internal/roles" -H "Authorization: Bearer $TOKEN"    # 200
+   curl -s -o /dev/null -w '%{http_code}\n' "$AUTH/internal/roles"      # 401 sin token
    ```
-3. **Agregar** `admin-bff:<hash>` a `SERVICE_API_KEYS` de auth (separado por coma si hay varios). Hash de 64 caracteres hex obligatorio; si la variable está vacía, la API interna responde 401.
-4. **Configurar el consumidor** con la clave en claro (en admin-bff: `AUTH_SERVICE_API_KEY`, mínimo 8 caracteres) y `AUTH_INTERNAL_URL=<origen>/api/auth/v1/internal`.
-5. **Probar**:
-   ```bash
-   curl -s "$AUTH/internal/roles" -H "X-Api-Key: $API_KEY"        # 200
-   curl -s -o /dev/null -w '%{http_code}\n' "$AUTH/internal/roles" # 401 sin clave
-   ```
-6. **Idempotencia** en escrituras que pueden reintentarse: los endpoints de auth son idempotentes por diseño en roles (`PUT`/`DELETE`), pero `POST /internal/users` no. Ante reintentos, consultar antes por email/username.
-7. **Red**: verificar que la NetworkPolicy del entorno permita el tráfico desde el namespace/pods del consumidor. No modificar la política desde la guía del servicio.
-
-Cliente de ejemplo (TypeScript, Node 24, sin dependencias):
-
-```ts
-export async function listActiveUsers(baseUrl: string, apiKey: string): Promise<unknown> {
-  const response = await fetch(`${baseUrl}/internal/users?status=ACTIVE&limit=50`, {
-    headers: { 'X-Api-Key': apiKey, Accept: 'application/json' },
-    signal: AbortSignal.timeout(3000),
-  });
-  if (!response.ok) {
-    throw new Error(`auth-bff respondió ${response.status}`);
-  }
-  return response.json();
-}
-```
+5. **Cachear** el token hasta poco antes de su vencimiento; no pedir uno por request. bff-kit lo hace
+   (`createUpstreamAuth({ mode: 'client-credentials', … })`).
+6. **Idempotencia** en escrituras que pueden reintentarse: `PUT`/`DELETE` de roles lo son; `POST /internal/users` no.
+7. **Red**: verificar que la NetworkPolicy del entorno permita el tráfico desde el consumidor.
 
 ---
 
@@ -259,7 +246,7 @@ async lock(userId: string, minutes: number): Promise<{ lockedUntil: string }> {
 
 ### 6.6 Controller (`src/admin/internal-users.controller.ts`)
 
-Agregar a `InternalUsersController`, que ya tiene `ServiceAuthGuard`, `@SkipThrottle()` y `@ApiSecurity('api-key')`:
+Agregar a `InternalUsersController`, que ya tiene `@InternalApi()`, `@RequireServiceScope('auth-bff:users.manage')` y `@SkipThrottle()`:
 
 ```ts
 @Post('users/:id/lock')
@@ -273,25 +260,25 @@ lock(@Param('id') id: string, @Body() body: unknown) {
 }
 ```
 
-Importar `lockBody` desde `./admin.dto.js`. Respuesta esperada: `200 { "lockedUntil": "2026-12-12T16:00:00.000Z" }`; `404` si no existe; `400` si `minutes` está fuera de rango; `401` sin `X-Api-Key`.
+Importar `lockBody` desde `./admin.dto.js`. Respuesta esperada: `200 { "lockedUntil": "2026-12-12T16:00:00.000Z" }`; `404` si no existe; `400` si `minutes` está fuera de rango; `401` sin token de servicio.
 
 ### 6.7 Test e2e (`test/e2e/internal.e2e.test.ts`)
 
-Dentro del `describe` existente, usando `boot`, `http`, `KEY` y el usuario creado en los tests previos:
+Dentro del `describe` existente, usando `boot`, `http`, `AUTHORIZATION` y el usuario creado en los tests previos:
 
 ```ts
 it('lock: bloquea la cuenta durante N minutos y valida el rango', async () => {
   const user = await createUser(http); // helper existente del archivo
   const res = await http
     .post(`${B}/users/${user.id}/lock`)
-    .set('X-Api-Key', KEY)
+    .set('Authorization', AUTHORIZATION)
     .send({ minutes: 15 })
     .expect(200);
   expect(new Date(res.body.lockedUntil).getTime()).toBeGreaterThan(Date.now());
 
   await http
     .post(`${B}/users/${user.id}/lock`)
-    .set('X-Api-Key', KEY)
+    .set('Authorization', AUTHORIZATION)
     .send({ minutes: 0 })
     .expect(400);
   await http.post(`${B}/users/${user.id}/lock`).send({ minutes: 15 }).expect(401);
@@ -344,7 +331,7 @@ flowchart LR
 2. Definir `DATA_AUDIT_ENABLED=true` y `AUDIT_SOURCE_ID=auth-bff` (ya están en el ConfigMap base).
 3. Para centralizar en admin-bff: crear una clave, guardar su hash en `SERVICE_API_KEYS` de admin-bff con id `auth-bff` y la clave en claro en el Secret de auth-bff (`DATA_AUDIT_RELAY_API_KEY`, `AUDIT_EVENTS_API_KEY`); definir `DATA_AUDIT_RELAY_ENABLED`, `DATA_AUDIT_RELAY_URL`, `AUDIT_EVENTS_ENABLED` y `AUDIT_EVENTS_INGEST_URL` (`http://teko-backoffice-admin-bff/api/admin/v1/internal/{data-changes,audit-events}`). Sin clave admin-bff responde 401 y el relay y el outbox reintentan con backoff (los eventos pasan a `dead` tras `AUDIT_EVENTS_MAX_ATTEMPTS`).
 4. La NetworkPolicy ya permite el egress a admin-bff (puerto 3000).
-5. Comprobar: con una clave de `SERVICE_API_KEYS`, `curl -H "X-Api-Key: $KEY" "$BASE/api/auth/v1/internal/data-audit?table=user&limit=5"` lista cambios y `curl -X POST -H "X-Api-Key: $KEY" -H 'content-type: application/json' -d '{}' "$BASE/api/auth/v1/internal/data-audit/verify"` devuelve `{"ok": true, ...}`.
+5. Comprobar en admin-bff que llegan los cambios y eventos. Este BFF no expone `/internal/data-audit/*`.
 
 ### 7.3 Auditar una tabla nueva del esquema
 

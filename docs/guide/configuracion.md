@@ -75,7 +75,7 @@ double-submit, y acepta **solo** el nombre de cookie CSRF que corresponde a la c
 - Otro `Origin` (o `null`): `403`.
 - Sin `Origin`: `Sec-Fetch-Site: same-origin`/`none` pasa; `same-site` solo con `CSRF_ALLOW_SAME_SITE=true`;
   `cross-site` es `403`.
-- Sin ninguno de los dos y con cookie de sesión: `403`. La API interna (`@ServiceToService`, `X-Api-Key`) no pasa por
+- Sin ninguno de los dos y con cookie de sesión: `403`. La API interna (token de servicio, sin cookies) no pasa por
   esta validación.
 
 Cada rechazo emite el evento de auditoría `CSRF_REJECTED` (`reason`: `origin-not-allowed`, `cross-site`,
@@ -96,59 +96,71 @@ En tests se bajan (`ARGON2_MEMORY_KIB=1024`, `ARGON2_TIME_COST=1`) para acelerar
 
 ## 5. API interna M2M
 
-| Variable           | Tipo                          | Default | Req.                                           | Descripción                                                                                    | Ejemplo                                      |
-| ------------------ | ----------------------------- | ------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| `SERVICE_API_KEYS` | `id:sha256hex[,id:sha256hex]` | vacío   | no (si está vacío, `/internal/*` responde 401) | Hash SHA-256 (64 hex) de cada clave M2M. El consumidor envía la clave en claro en `X-Api-Key`. | `SERVICE_API_KEYS=admin-bff:<SHA256_HEX_64>` |
+Los servicios llaman a `/internal/*` con un access token **`client_credentials` de guardian**; no hay API keys. auth-bff
+lo verifica localmente con el JWKS del emisor (cacheado): firma, `iss`, `aud`, `tid`, que sea un token de máquina
+(`sub` = `client_id`, sin `act` ni DPoP), que el cliente esté habilitado y que traiga el scope de la ruta.
 
-Generar el hash sin imprimir la clave en el historial del shell:
+| Variable                           | Default                          | Descripción                                                                |
+| ---------------------------------- | -------------------------------- | -------------------------------------------------------------------------- |
+| `INTERNAL_AUTH_ISSUER`             | —                                | Emisor (`ISSUER_URL` de guardian).                                         |
+| `INTERNAL_AUTH_JWKS_URI`           | `<issuer>/.well-known/jwks.json` | Claves públicas. En producción solo `https`.                               |
+| `INTERNAL_AUTH_AUDIENCE`           | `urn:teko-backoffice:auth-bff`   | `aud` exigida.                                                             |
+| `INTERNAL_AUTH_TENANT_ID`          | —                                | `tid` exigido (el emisor es común a todos los tenants).                    |
+| `INTERNAL_AUTH_CLIENT_IDS`         | —                                | `client_id` habilitados, separados por coma.                               |
+| `INTERNAL_AUTH_SESSION_CLIENT_IDS` | vacío                            | De los anteriores, los que pueden pedir el token de una sesión (core-bff). |
 
-```bash
-read -rs KEY && printf '%s' "$KEY" | sha256sum | cut -d' ' -f1 && unset KEY
+Sin `INTERNAL_AUTH_TENANT_ID` ni `INTERNAL_AUTH_CLIENT_IDS` la API interna responde 401. A medio configurar, el BFF no
+arranca.
+
+| Scope                      | Rutas                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `auth-bff:session.refresh` | `POST /internal/session/refresh` (además, delegación de sesión)                                                       |
+| `auth-bff:users.manage`    | `/internal/users*` y `/internal/login-events`                                                                         |
+| `auth-bff:roles.manage`    | `/internal/roles*` y `/internal/permissions*`; también asignar o quitar roles a un usuario (junto con `users.manage`) |
+
+Errores (`application/problem+json`, campo `code`): `401 INVALID_SERVICE_TOKEN`, `403 SERVICE_FORBIDDEN`,
+`503 SERVICE_AUTH_UNAVAILABLE` (no se pudieron obtener las claves del emisor).
+
+### 5.1 Refresh del token de sesión para un BFF
+
+auth-bff es el **único escritor** de la sesión y el único que conoce el secreto del IdP. Un BFF que necesita el access
+token del usuario lo pide así:
+
 ```
-
-El consumidor (por ejemplo `teko-backoffice-admin-bff`) configura la clave en claro en su `AUTH_SERVICE_API_KEY` (mínimo 8 caracteres).
-
-### 5.1 Refresh del token de sesión para el BFF proxy (`session-token`)
-
-Un BFF proxy de bff-kit (`ProxyModule`, guía `bff-proxy.md` de konnectere-platform §4) en modo `PROXY_AUTH_MODE=session-token`
-reenvía al core el access token del IdP guardado en la sesión. auth-bff es el **único escritor** de la sesión y el único que
-conoce el secreto del IdP, así que el proxy le pide el token por M2M:
-
-```
-POST /api/auth/v1/internal/session/refresh        # PROXY_AUTH_BFF_URL del proxy
-X-Api-Key: <clave del proxy>                      # entrada propia en SERVICE_API_KEYS (p. ej. acme-bff:<sha256>)
+POST /api/auth/v1/internal/session/refresh
+Authorization: Bearer <token client_credentials con auth-bff:session.refresh>
 Content-Type: application/json
-{ "sid": "<valor de la cookie knx_sid>" }
+{ "sid": "<valor de la cookie de sesión>", "userId": "<userId de esa sesión>" }
 
 200 { "accessToken": "<token>", "accessTokenExpiresAt": <epoch ms> }   Cache-Control: no-store
 ```
 
-| Caso                                                                    | Respuesta                                                                                     | `code`                      |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------- |
-| Token vigente (le faltan más de `TOKEN_REFRESH_SKEW_SECONDS`)           | `200` con el token actual, sin llamar al IdP                                                  | —                           |
-| Token vencido o por vencer, con refresh token                           | `200` con el token nuevo; refresca con el mismo lock por sesión que `/session` y persiste     | —                           |
-| `sid` ausente, vacío, de menos de 16 caracteres o con propiedades extra | `400` (validación del body)                                                                   | `INVALID_REQUEST`           |
-| Sesión inexistente o expirada                                           | `401`                                                                                         | `SESSION_NOT_FOUND`         |
-| Sesión de proveedor `local` (no tiene token de IdP)                     | `400` con un mensaje claro                                                                    | `SESSION_WITHOUT_IDP_TOKEN` |
-| Token vencido y la sesión no tiene refresh token                        | `401`                                                                                         | `SESSION_NO_REFRESH_TOKEN`  |
-| El IdP no responde, da 5xx o tarda demasiado                            | `503`; la sesión y sus tokens se conservan para reintentar (igual en `/session` y `/refresh`) | `IDP_UNAVAILABLE`           |
-| El IdP rechaza el refresh                                               | `401` sin detalles del IdP; la sesión se destruye y se registra `REFRESH_FAILED`              | `SESSION_REFRESH_REJECTED`  |
-| Sin `X-Api-Key` o clave inválida                                        | `401`                                                                                         | `INVALID_API_KEY`           |
+Quién puede obtener el token de una sesión (deben cumplirse las tres):
 
-Los errores son `application/problem+json`: el consumidor decide por `code`, no por el texto de `detail`.
+1. el cliente está en `INTERNAL_AUTH_SESSION_CLIENT_IDS`: tener el scope no alcanza;
+2. conoce el `sid`, que solo llega a un BFF en la cookie del navegador que está atendiendo;
+3. afirma el `userId` de esa sesión; si no coincide, la respuesta es la misma que si no existiera
+   (`SESSION_NOT_FOUND`) y queda auditado con `reason: user_mismatch`.
 
-El proxy traduce `400/401/404` a un `401` para el usuario y `5xx`/timeout a `502`. Detalles:
+| Caso                                                          | Respuesta                                                                                 | `code`                      |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------- |
+| Token vigente (le faltan más de `TOKEN_REFRESH_SKEW_SECONDS`) | `200` con el token actual, sin llamar al IdP                                              | —                           |
+| Token vencido o por vencer, con refresh token                 | `200` con el token nuevo; refresca con el mismo lock por sesión que `/session` y persiste | —                           |
+| Body sin `sid` o `userId`, o con propiedades extra            | `400`                                                                                     | `INVALID_REQUEST`           |
+| Sesión inexistente, expirada o de otro usuario                | `401`                                                                                     | `SESSION_NOT_FOUND`         |
+| Sesión de proveedor `local` (no tiene token de IdP)           | `400`                                                                                     | `SESSION_WITHOUT_IDP_TOKEN` |
+| Token vencido y la sesión no tiene refresh token              | `401`                                                                                     | `SESSION_NO_REFRESH_TOKEN`  |
+| El IdP no responde, da 5xx o tarda demasiado                  | `503`; la sesión se conserva                                                              | `IDP_UNAVAILABLE`           |
+| El IdP rechaza el refresh                                     | `401`; la sesión se destruye y se registra `REFRESH_FAILED`                               | `SESSION_REFRESH_REJECTED`  |
 
-- **Sin CSRF ni cookie**: la ruta es `@ServiceToService()` (aplica `ServiceAuthGuard`); el `sid` viaja en el body, nunca como cookie.
-- **No desliza el vencimiento** de la sesión: la actividad del usuario la desliza el shell con `/session`, no un servicio.
-- **`SESSION_STRATEGY=jwt`**: el `sid` es el JWE de la cookie; auth-bff lo descifra y devuelve el token (refrescado si hacía
-  falta), pero **no puede persistirlo** porque la cookie es el estado y el navegador no participa de la llamada. El proxy cachea el
-  token en memoria por sesión hasta que vence; cuando vuelve a vencer, auth-bff vuelve a refrescar con el refresh token original
-  de la cookie (si el IdP rota refresh tokens y revoca el anterior, conviene `redis`). El navegador recibe el token nuevo en su
-  próximo `/session`.
-- **Rate limit**: como el resto de `/internal/*`, no aplica el rate limit por IP (`@SkipThrottle`); lo protegen la API key y la red
-  interna, y el proxy cachea por sesión.
-- **Auditoría**: cada llamada emite `SESSION_TOKEN_REFRESHED` con actor `service:<id>` (ver 10.2).
+Detalles:
+
+- **Sin CSRF ni cookie**: el `sid` viaja en el body, nunca como cookie.
+- **No desliza el vencimiento** de la sesión: la actividad del usuario la desliza el shell con `/session`.
+- **`SESSION_STRATEGY=jwt`**: el `sid` es el JWE de la cookie; auth-bff devuelve el token pero **no puede persistirlo**
+  porque la cookie es el estado. Si el IdP rota refresh tokens, conviene `redis`.
+- **Rate limit**: como el resto de `/internal/*`, no aplica el rate limit por IP; lo protegen el token y la red interna.
+- **Auditoría**: cada llamada emite `SESSION_TOKEN_REFRESHED` con actor `service:<client_id>` (ver 10.2).
 
 ## 6. Proveedores de autenticación
 
@@ -360,7 +372,7 @@ Auth-bff participa en las tres capas del ecosistema de auditoría (guía maestra
 
 Un booleano inválido hace fallar el arranque con un mensaje claro; una configuración incompleta (p. ej. relay habilitado sin URL) deja un aviso en el log y desactiva esa pieza.
 
-Los endpoints `/internal/data-audit/*` son M2M: usan `SERVICE_API_KEYS` (la clave de `admin-bff` de la sección 5), no sesión.
+Este BFF **no monta** `/internal/data-audit/*`: el kit solo sabe protegerlos con API keys, que ya no se aceptan.
 
 ### 10.2 Eventos de seguridad emitidos
 

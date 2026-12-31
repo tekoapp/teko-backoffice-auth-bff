@@ -21,7 +21,7 @@ Base de la API: `/api/auth/v1`. Puerto local: `3001`.
 
 - Integrar una app web: `GET /providers`, luego `GET /login/:providerId?returnTo=` (OIDC) o `POST /login/local`, y `GET /session`.
 - Escrituras de sesión: enviar `X-CSRF-Token` con el valor de la cookie `knx_csrf`.
-- Otro BFF: `X-Api-Key` contra `/internal/*` (ver [implementacion.md](./implementacion.md#5-integrarse-con-otro-bff-por-m2m)).
+- Otro BFF: token de servicio de guardian contra `/internal/*` (ver [implementacion.md](./implementacion.md#5-integrarse-con-otro-bff-por-m2m)).
 
 ## Fuentes
 

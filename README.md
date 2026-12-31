@@ -45,8 +45,13 @@ Verificación: `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test &&
   (`invalid_grant`) la destruye.
 - El nombre del staff sale del id token o de `userinfo` (scope `profile`); sin nombre se muestra el correo.
 - Refresh, deslizamiento y logout de una sesión van de a uno (en memoria): **una sola réplica**.
-- M2M: core-bff pide el access token en `POST /api/auth/v1/internal/session/refresh` con `X-Api-Key` (hash en
-  `SERVICE_API_KEYS`).
+- M2M: core-bff pide el access token en `POST /api/auth/v1/internal/session/refresh` con un token
+  `client_credentials` de guardian (`auth-bff:session.refresh`).
+
+## API interna (`/internal/*`)
+
+Sin API keys: cada servicio llama con su identidad de guardian. Variables `INTERNAL_AUTH_*`, scopes y reglas de
+delegación de sesión en [`docs/guide/configuracion.md`](./docs/guide/configuracion.md#5-api-interna-m2m).
 
 ## GitHub Actions
 

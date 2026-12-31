@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -7,6 +6,7 @@ import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/bootstrap.js';
 import { Notifier } from '../../src/providers/local.provider.js';
 import { OidcPortFactory, type OidcTokenSet } from '../../src/providers/oidc.port.js';
+import { INTERNAL_KEYS } from '../../src/internal/service-token.verifier.js';
 import { AuthRepository } from '../../src/repository/auth.repository.js';
 import { testEnv } from '../support/env.js';
 import {
@@ -15,10 +15,10 @@ import {
   InMemoryAuthRepository,
   fakeJwt,
 } from '../support/fakes.js';
+import { internalEnv, serviceToken, testKeyResolver } from '../support/service-auth.js';
 
 const B = '/api/auth/v1';
 const ORIGIN = 'http://localhost:5173';
-const KEY = 'proxy-service-key';
 const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 interface Harness {
@@ -32,7 +32,7 @@ async function boot(): Promise<Harness> {
     RATE_LIMIT_AUTH_MAX: '1000',
     // Mayor que la vigencia del token: cada lectura de la sesión necesita refrescar.
     TOKEN_REFRESH_SKEW_SECONDS: '600',
-    SERVICE_API_KEYS: `proxy-bff:${createHash('sha256').update(KEY).digest('hex')}`,
+    ...internalEnv(),
   });
   const redis = new FakeRedis();
   const ports = new FakeOidcPortFactory((cfg) => ({
@@ -45,6 +45,8 @@ async function boot(): Promise<Harness> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot({ env, redis })],
   })
+    .overrideProvider(INTERNAL_KEYS)
+    .useValue(await testKeyResolver())
     .overrideProvider(AuthRepository)
     .useValue(new InMemoryAuthRepository())
     .overrideProvider(OidcPortFactory)
@@ -117,12 +119,14 @@ describe('refresh, deslizamiento y logout de una misma sesión', () => {
       .get(`${B}/session`)
       .set('Cookie', cookies)
       .then((r) => r);
-  const serviceRefresh = () =>
-    http
+  const serviceRefresh = async () => {
+    const [key] = h.redis.sessionKeys();
+    const { userId } = JSON.parse(h.redis.data.get(key as string) as string) as { userId: string };
+    return http
       .post(`${B}/internal/session/refresh`)
-      .set('X-Api-Key', KEY)
-      .send({ sid })
-      .then((r) => r);
+      .set('Authorization', `Bearer ${await serviceToken()}`)
+      .send({ sid, userId });
+  };
 
   it('pedidos simultáneos usan el refresh token una sola vez y queda persistido el nuevo', async () => {
     const pending = [session(), serviceRefresh()];

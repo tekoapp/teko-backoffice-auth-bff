@@ -51,7 +51,9 @@ describe('SessionTokenService', () => {
       tokens: { accessToken: 'new', refreshToken: 'r2', accessTokenExpiresAt: 9e12 },
     });
     const { service, store, audit } = setup(current, async () => refreshed);
-    const result = await service.forService('sid-0123456789abcdef', 'acme-bff', { ip: '10.0.0.1' });
+    const result = await service.forService('sid-0123456789abcdef', 'u1', 'acme-bff', {
+      ip: '10.0.0.1',
+    });
     expect(result).toEqual({ accessToken: 'new', accessTokenExpiresAt: 9e12 });
     // Persiste AuthService dentro del lock de la sesión: este servicio no escribe.
     expect(store.touch).not.toHaveBeenCalled();
@@ -72,21 +74,31 @@ describe('SessionTokenService', () => {
       tokens: { accessToken: 'ok', refreshToken: 'r1', accessTokenExpiresAt: Date.now() + 600_000 },
     });
     const { service, store, auth } = setup(current);
-    expect((await service.forService('x', 'acme-bff', {})).accessToken).toBe('ok');
+    expect((await service.forService('x', 'u1', 'acme-bff', {})).accessToken).toBe('ok');
     expect(auth.refreshTokens).not.toHaveBeenCalled();
     expect(store.touch).not.toHaveBeenCalled();
   });
 
+  it('usuario distinto al de la sesión: como si no existiera y sin refrescar', async () => {
+    const { service, auth, audit } = setup(session());
+    await expect(service.forService('x', 'u2', 'a', {})).rejects.toMatchObject({
+      code: 'SESSION_NOT_FOUND',
+    });
+    expect(auth.refreshTokens).not.toHaveBeenCalled();
+    expect(audit.emit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'denied' }));
+  });
+
   it('errores con code: sin sesión, local, 401 sin refresh token o con refresh rechazado', async () => {
-    await expect(setup(null).service.forService('x', 'a', {})).rejects.toMatchObject({
+    await expect(setup(null).service.forService('x', 'u1', 'a', {})).rejects.toMatchObject({
       code: 'SESSION_NOT_FOUND',
     });
     await expect(
-      setup(session({ authMethod: 'local' })).service.forService('x', 'a', {}),
+      setup(session({ authMethod: 'local' })).service.forService('x', 'u1', 'a', {}),
     ).rejects.toMatchObject({ code: 'SESSION_WITHOUT_IDP_TOKEN' });
     await expect(
       setup(session({ tokens: { accessToken: 'a', accessTokenExpiresAt: 0 } })).service.forService(
         'x',
+        'u1',
         'a',
         {},
       ),
@@ -94,7 +106,7 @@ describe('SessionTokenService', () => {
     const rejected = setup(session(), async () => {
       throw new UnauthorizedException('No se pudo refrescar la sesión');
     });
-    await expect(rejected.service.forService('x', 'a', {})).rejects.toBeInstanceOf(
+    await expect(rejected.service.forService('x', 'u1', 'a', {})).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
     expect(rejected.store.touch).not.toHaveBeenCalled();

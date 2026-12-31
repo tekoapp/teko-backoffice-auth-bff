@@ -43,7 +43,7 @@ que ya registra `AppModule`. **No** llama a `listen`. También se exportan `AppM
 Revisado en el código; lo que hay que saber:
 
 - **Configuración:** nada del `src` lee `process.env` salvo `loadConfig()` por defecto y `NODE_ENV` en un guard de test.
-  Pasá siempre `env` a `createApp` (variables como `PORT`, `DATABASE_URL`, `REDIS_URL` o `SERVICE_API_KEYS` se llaman
+  Pasá siempre `env` a `createApp` (variables como `PORT`, `DATABASE_URL`, `REDIS_URL` o `INTERNAL_AUTH_ISSUER` se llaman
   igual en todos los BFF y no pueden compartirse).
 - **Estado global:** no hay `globalThis` ni singletons propios. El cliente Prisma generado asigna `globalThis.__dirname`
   (siempre al directorio de su propio `generated/`) pero el runtime de Prisma 7 no lo lee (motor en wasm embebido), así que

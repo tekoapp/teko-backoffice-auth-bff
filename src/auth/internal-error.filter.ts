@@ -10,10 +10,9 @@ import type { Request, Response } from 'express';
 import { STATUS_CODES } from 'node:http';
 import { SessionError, type SessionErrorCode } from './session-error.js';
 
-/** Errores propios del controller que no son de sesión: la API key (401/403), el body (400) o una falla. */
+/** Errores que no traen `code` propio: el body (400) o una falla. */
 function codeFor(exception: unknown, status: number): SessionErrorCode {
   if (exception instanceof SessionError) return exception.code;
-  if (status === 401 || status === 403) return 'INVALID_API_KEY';
   return status < 500 ? 'INVALID_REQUEST' : 'INTERNAL_ERROR';
 }
 
@@ -43,7 +42,7 @@ function writeProblem(exception: unknown, host: ArgumentsHost, logger: Logger): 
     );
 }
 
-/** `application/problem+json` con `code` para la API interna de sesión; también cubre al guard de API key. */
+/** `application/problem+json` con `code` para la API interna de sesión; también cubre al guard de servicio. */
 @Catch()
 export class InternalErrorFilter implements ExceptionFilter {
   private readonly logger = new Logger(InternalErrorFilter.name);

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -11,6 +11,7 @@ import {
 } from '@konnectere/bff-kit';
 import { AppModule } from '../../src/app.module.js';
 import { SESSION_TOKEN_REFRESHED } from '../../src/auth/session-token.service.js';
+import { INTERNAL_KEYS } from '../../src/internal/service-token.verifier.js';
 import { configureApp } from '../../src/bootstrap.js';
 import { Notifier, PasswordService } from '../../src/providers/local.provider.js';
 import { OidcPortFactory } from '../../src/providers/oidc.port.js';
@@ -23,10 +24,10 @@ import {
   fakeJwt,
   rejectedByIdp,
 } from '../support/fakes.js';
+import { internalEnv, serviceToken, testKeyResolver } from '../support/service-auth.js';
 
 const B = '/api/auth/v1';
 const REFRESH = `${B}/internal/session/refresh`;
-const KEY = 'proxy-service-key';
 const GOOD = 'Correcta-123456!';
 
 class RecordingSink implements AuditEventSink {
@@ -46,7 +47,7 @@ interface Harness {
 async function boot(strategy: 'redis' | 'jwt'): Promise<Harness> {
   const env = testEnv({
     RATE_LIMIT_AUTH_MAX: '1000',
-    SERVICE_API_KEYS: `proxy-bff:${createHash('sha256').update(KEY).digest('hex')}`,
+    ...internalEnv(),
     ...(strategy === 'jwt'
       ? { SESSION_STRATEGY: 'jwt', SESSION_JWT_KEYS: `k1:${JWT_KEY}`, REDIS_URL: '' }
       : {}),
@@ -65,6 +66,8 @@ async function boot(strategy: 'redis' | 'jwt'): Promise<Harness> {
       AppModule.forRoot({ env, ...(strategy === 'redis' ? { redis: new FakeRedis() } : {}) }),
     ],
   })
+    .overrideProvider(INTERNAL_KEYS)
+    .useValue(await testKeyResolver())
     .overrideProvider(AuthRepository)
     .useValue(repo)
     .overrideProvider(OidcPortFactory)
@@ -96,13 +99,18 @@ describe.each(['redis', 'jwt'] as const)(
   (strategy) => {
     let h: Harness;
     let http: ReturnType<typeof request>;
-    const call = (body: unknown, key: string | null = KEY) => {
+    let token: string;
+    let userId: string;
+    const call = (body: unknown, bearer: string | null = token) => {
       const req = http.post(REFRESH);
-      return (key ? req.set('X-Api-Key', key) : req).send(body as object);
+      return (bearer ? req.set('Authorization', `Bearer ${bearer}`) : req).send(body as object);
     };
+    /** Pide el token de `sid` afirmando el usuario logueado. */
+    const refresh = (sid: string) => call({ sid, userId });
 
     beforeEach(async () => {
       h = await boot(strategy);
+      token = await serviceToken();
       http = request(h.app.getHttpServer());
     });
     afterEach(async () => {
@@ -118,7 +126,9 @@ describe.each(['redis', 'jwt'] as const)(
         .query({ code: 'abc', state })
         .set('Cookie', `knx_login=${stateCookie}`);
       expect(res.status).toBe(302);
-      return cookieValue(res, 'knx_sid');
+      const sid = cookieValue(res, 'knx_sid');
+      userId = [...h.repo.users.keys()][0] as string;
+      return sid;
     }
 
     const keycloak = () => h.ports.ports.get('keycloak')!;
@@ -132,19 +142,34 @@ describe.each(['redis', 'jwt'] as const)(
       };
     };
 
-    it('exige X-Api-Key válida (sin cookie ni CSRF) y valida el cuerpo', async () => {
+    it('exige token de servicio (sin cookie ni CSRF) y valida el cuerpo', async () => {
       const sid = await loginOidc();
-      await call({ sid }, null).expect(401);
-      await call({ sid }, 'otra-clave').expect(401);
+      await call({ sid, userId }, null).expect(401);
+      await call({ sid, userId }, 'otra-cosa').expect(401);
       await call({}).expect(400);
-      await call({ sid, extra: 1 }).expect(400);
-      await call({ sid: 'corto' }).expect(400);
+      await call({ sid }).expect(400);
+      await call({ sid, userId, extra: 1 }).expect(400);
+      await call({ sid: 'corto', userId }).expect(400);
+    });
+
+    it('no entrega el token si el usuario afirmado no es el de la sesión', async () => {
+      const sid = await loginOidc();
+
+      const res = await call({ sid, userId: 'otro-usuario' }).expect(401);
+
+      expect(res.body).toMatchObject({ code: 'SESSION_NOT_FOUND' });
+      expect(res.body).not.toHaveProperty('accessToken');
+      await tick();
+      expect(h.sink.events.find((e) => e.code === SESSION_TOKEN_REFRESHED)).toMatchObject({
+        outcome: 'denied',
+        detail: { reason: 'user_mismatch' },
+      });
     });
 
     it('token vigente: lo devuelve sin refrescar, no-store y sin otros tokens', async () => {
       const sid = await loginOidc();
       const before = Date.now();
-      const res = await call({ sid }).expect(200);
+      const res = await refresh(sid).expect(200);
       expect(res.headers['cache-control']).toBe('no-store');
       expect(Object.keys(res.body).sort()).toEqual(['accessToken', 'accessTokenExpiresAt']);
       expect(res.body.accessToken).toBe(keycloak().state.tokens.accessToken);
@@ -154,7 +179,7 @@ describe.each(['redis', 'jwt'] as const)(
       const event = h.sink.events.find((e) => e.code === SESSION_TOKEN_REFRESHED);
       expect(event).toMatchObject({
         outcome: 'success',
-        actor: 'service:proxy-bff',
+        actor: 'service:cl_core-bff',
         detail: { channel: 'm2m', provider: 'keycloak', refreshed: false },
       });
       expect(JSON.stringify(h.sink.events)).not.toContain(res.body.accessToken as string);
@@ -163,10 +188,10 @@ describe.each(['redis', 'jwt'] as const)(
     it('token por vencer: refresca con el refresh token del IdP y lo persiste (redis)', async () => {
       expiring();
       const sid = await loginOidc();
-      const res = await call({ sid }).expect(200);
+      const res = await refresh(sid).expect(200);
       expect(res.body.accessToken).toBe('access-2');
       expect(keycloak().state.refreshCalls).toBe(1);
-      await call({ sid }).expect(200);
+      await refresh(sid).expect(200);
       // redis persiste el token nuevo; con jwt la cookie es el estado y no se puede reescribir.
       expect(keycloak().state.refreshCalls).toBe(strategy === 'redis' ? 1 : 2);
       await tick();
@@ -181,20 +206,20 @@ describe.each(['redis', 'jwt'] as const)(
     });
 
     it('cada error es problem+json con un code estable según la causa', async () => {
-      const missing = await call({ sid: randomBytes(24).toString('base64url') }).expect(401);
+      const missing = await refresh(randomBytes(24).toString('base64url')).expect(401);
       expect(missing.headers['content-type']).toContain('application/problem+json');
       expect(missing.body).toMatchObject({ status: 401, code: 'SESSION_NOT_FOUND' });
       const noKey = await call({}, null).expect(401);
-      expect(noKey.body).toMatchObject({ code: 'INVALID_API_KEY' });
-      const wrongKey = await call({}, 'otra-clave').expect(401);
-      expect(wrongKey.body).toMatchObject({ code: 'INVALID_API_KEY' });
+      expect(noKey.body).toMatchObject({ code: 'INVALID_SERVICE_TOKEN' });
+      const wrong = await call({}, 'otra-cosa').expect(401);
+      expect(wrong.body).toMatchObject({ code: 'INVALID_SERVICE_TOKEN' });
       const badBody = await call({}).expect(400);
       expect(badBody.body).toMatchObject({ code: 'INVALID_REQUEST' });
 
       expiring();
       const sid = await loginOidc();
       keycloak().state.refreshError = rejectedByIdp();
-      const rejected = await call({ sid }).expect(401);
+      const rejected = await refresh(sid).expect(401);
       expect(rejected.body).toMatchObject({ code: 'SESSION_REFRESH_REJECTED' });
       expect(JSON.stringify(rejected.body)).not.toContain('invalid_grant');
     });
@@ -209,14 +234,14 @@ describe.each(['redis', 'jwt'] as const)(
         new Error('respuesta inesperada'),
       ]) {
         keycloak().state.refreshError = failure;
-        const res = await call({ sid }).expect(503);
+        const res = await refresh(sid).expect(503);
         expect(res.body).toMatchObject({ status: 503, code: 'IDP_UNAVAILABLE' });
       }
       const session = await http.get(`${B}/session`).set('Cookie', `knx_sid=${sid}`).expect(503);
       expect(session.body).toMatchObject({ code: 'IDP_UNAVAILABLE' });
 
       delete keycloak().state.refreshError;
-      const retry = await call({ sid }).expect(200);
+      const retry = await refresh(sid).expect(200);
       expect(retry.body.accessToken).toBe('access-2');
       await tick();
       expect(h.repo.events.map((e) => e.type)).not.toContain('REFRESH_FAILED');
@@ -229,7 +254,7 @@ describe.each(['redis', 'jwt'] as const)(
         .post(`${B}/login/local`)
         .send({ identifier: 'lu', password: GOOD })
         .expect(200);
-      const res = await call({ sid: cookieValue(login, 'knx_sid') }).expect(400);
+      const res = await call({ sid: cookieValue(login, 'knx_sid'), userId: user.id }).expect(400);
       expect(res.body.detail).toMatch(/local/);
       expect(res.body.code).toBe('SESSION_WITHOUT_IDP_TOKEN');
     });
@@ -241,7 +266,7 @@ describe.each(['redis', 'jwt'] as const)(
         idClaims: { sub: 'keycloak-sub-1', email: 'ana@example.test', email_verified: true },
       };
       const sid = await loginOidc();
-      await call({ sid }).expect(401);
+      await refresh(sid).expect(401);
       expect(keycloak().state.refreshCalls).toBe(0);
     });
 
@@ -249,7 +274,7 @@ describe.each(['redis', 'jwt'] as const)(
       expiring();
       const sid = await loginOidc();
       keycloak().state.refreshError = rejectedByIdp();
-      const res = await call({ sid }).expect(401);
+      const res = await refresh(sid).expect(401);
       expect(JSON.stringify(res.body)).not.toContain('invalid_grant');
       await tick();
       expect(h.repo.events.map((e) => e.type)).toContain('REFRESH_FAILED');
@@ -257,7 +282,7 @@ describe.each(['redis', 'jwt'] as const)(
         h.sink.events.some((e) => e.code === SESSION_TOKEN_REFRESHED && e.outcome === 'failure'),
       ).toBe(true);
       if (strategy === 'redis') {
-        const gone = await call({ sid }).expect(401);
+        const gone = await refresh(sid).expect(401);
         expect(gone.body).toMatchObject({ code: 'SESSION_NOT_FOUND' });
       }
     });

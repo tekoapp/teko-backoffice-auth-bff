@@ -5,6 +5,7 @@ import { cookieNames, serviceVersionMiddleware } from '@konnectere/bff-kit';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { SESSION_SECURITY_SCHEME } from './common/cookies.js';
+import { SERVICE_SECURITY_SCHEME } from './internal/service-jwt.guard.js';
 import { APP_CONFIG, type AppConfig } from './config/app-config.js';
 
 export const GLOBAL_PREFIX = 'api/auth/v1';
@@ -49,7 +50,7 @@ function setupSwagger(
       .setDescription('BFF de autenticación: proveedores OIDC y local, sesión por cookie httpOnly')
       .setVersion(version)
       .addCookieAuth(sessionCookie, { type: 'apiKey' }, SESSION_SECURITY_SCHEME)
-      .addApiKey({ type: 'apiKey', name: 'X-Api-Key', in: 'header' }, 'api-key')
+      .addBearerAuth({ type: 'http', scheme: 'bearer' }, SERVICE_SECURITY_SCHEME)
       .build(),
   );
   SwaggerModule.setup(`${prefix}/docs`, app, document);

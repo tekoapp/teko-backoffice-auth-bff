@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -14,6 +13,7 @@ import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/bootstrap.js';
 import { Notifier, PasswordService } from '../../src/providers/local.provider.js';
 import { OidcPortFactory } from '../../src/providers/oidc.port.js';
+import { INTERNAL_KEYS } from '../../src/internal/service-token.verifier.js';
 import { AuthRepository } from '../../src/repository/auth.repository.js';
 import { testEnv } from '../support/env.js';
 import {
@@ -22,9 +22,9 @@ import {
   InMemoryAdminRepository,
   InMemoryAuthRepository,
 } from '../support/fakes.js';
+import { internalEnv, serviceToken, testKeyResolver } from '../support/service-auth.js';
 
 const B = '/api/auth/v1';
-const KEY = 'proxy-service-key';
 const GOOD = 'Correcta-123456!';
 /** APP_BASE_URL de test: el origen del shell. */
 const ORIGIN = 'http://localhost:5173';
@@ -42,6 +42,7 @@ class RecordingSink implements AuditEventSink {
 interface Harness {
   app: NestExpressApplication;
   sink: RecordingSink;
+  userId: string;
   http: ReturnType<typeof request>;
 }
 
@@ -50,7 +51,7 @@ let current: Harness | undefined;
 async function boot(extraEnv: Record<string, string> = {}): Promise<Harness> {
   const env = testEnv({
     RATE_LIMIT_AUTH_MAX: '1000',
-    SERVICE_API_KEYS: `proxy-bff:${createHash('sha256').update(KEY).digest('hex')}`,
+    ...internalEnv(),
     ...extraEnv,
   });
   const auth = new InMemoryAuthRepository();
@@ -58,6 +59,8 @@ async function boot(extraEnv: Record<string, string> = {}): Promise<Harness> {
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot({ env, redis: new FakeRedis() })],
   })
+    .overrideProvider(INTERNAL_KEYS)
+    .useValue(await testKeyResolver())
     .overrideProvider(AuthRepository)
     .useValue(auth)
     .overrideProvider(AdminRepository)
@@ -78,7 +81,7 @@ async function boot(extraEnv: Record<string, string> = {}): Promise<Harness> {
   await app.init();
   const user = await auth.createUser({ email: 'ana@example.test', username: 'ana' });
   await auth.setPassword(user.id, await app.get(PasswordService).hash(GOOD));
-  current = { app, sink, http: request(app.getHttpServer()) };
+  current = { app, sink, userId: user.id, http: request(app.getHttpServer()) };
   return current;
 }
 
@@ -169,8 +172,8 @@ describe('validación de origen en mutaciones con sesión', () => {
     // Sesión local: la API interna responde 400 (no hay token del IdP), no 403.
     await h.http
       .post(`${B}/internal/session/refresh`)
-      .set('X-Api-Key', KEY)
-      .send({ sid: session.jar.knx_sid })
+      .set('Authorization', `Bearer ${await serviceToken()}`)
+      .send({ sid: session.jar.knx_sid, userId: h.userId })
       .expect(400);
     expect(h.sink.rejections()).toEqual([]);
   });

@@ -53,21 +53,20 @@ Login local (sin IdP) es el mismo esquema sin los pasos 3 a 9: `POST /login/loca
 ```mermaid
 sequenceDiagram
     autonumber
-    participant AD as admin-bff
+    participant CB as core-bff
+    participant G as guardian
     participant AU as auth-bff (/internal/*)
-    participant DB as Postgres (auth)
 
-    Note over AD: AUTH_INTERNAL_URL=<base>/api/auth/v1/internal<br/>AUTH_SERVICE_API_KEY (clave en claro)
-    AD->>AU: POST /api/auth/v1/internal/users<br/>X-Api-Key: <clave>
-    AU->>AU: ServiceAuthGuard: SHA-256(clave) vs SERVICE_API_KEYS (tiempo constante)
-    alt clave ausente o inválida
-        AU-->>AD: 401 application/problem+json
-    else clave válida (request.service.id = "admin-bff")
-        AU->>AU: Zod valida el body
-        AU->>DB: INSERT user + user_role (transacción)
-        AU-->>AD: 201 { user, invitation }
+    CB->>G: POST /oauth2/token client_credentials (scope auth-bff:session.refresh)
+    G-->>CB: access token (aud urn:teko-backoffice:auth-bff), cacheado
+    CB->>AU: POST /internal/session/refresh<br/>Authorization: Bearer, { sid, userId }
+    AU->>AU: firma (JWKS), iss, aud, tid, cliente, scope y delegación
+    alt token ausente o inválido
+        AU-->>CB: 401 application/problem+json
+    else autorizado y userId de la sesión
+        AU-->>CB: 200 { accessToken, accessTokenExpiresAt }
     end
-    Note over AU: Sin CSRF ni cookie. Sin permisos por rol:<br/>la clave es el único control.
+    Note over AU: Sin CSRF ni cookie.
 ```
 
 ## 3. Modelo de datos (Prisma)

@@ -1,3 +1,9 @@
+## [1.0.0-beta.4](https://github.com/tekoapp/teko-backoffice-auth-bff/compare/v1.0.0-beta.3...v1.0.0-beta.4) (2027-01-01)
+
+### Bug Fixes
+
+* **auth:** revocar en el IdP al deshabilitar o revocar sesiones ([#9](https://github.com/tekoapp/teko-backoffice-auth-bff/issues/9)) ([60eda06](https://github.com/tekoapp/teko-backoffice-auth-bff/commit/60eda062c69d84666be6283c876212a8a7a81a37))
+
 ## [1.0.0-beta.3](https://github.com/tekoapp/teko-backoffice-auth-bff/compare/v1.0.0-beta.2...v1.0.0-beta.3) (2026-12-31)
 
 ### Features

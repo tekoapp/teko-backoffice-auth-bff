@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -12,6 +13,7 @@ import { ProviderRegistry } from '../providers/provider.registry.js';
 import { AuthRepository } from '../repository/auth.repository.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { Inject } from '@nestjs/common';
+import { RevocationQueue } from '../session/revocation-queue.js';
 import { AdminRepository, type AdminUserDetail } from './admin.repository.js';
 import { SessionRevoker } from './session-revoker.js';
 
@@ -33,6 +35,8 @@ export interface UserCreated {
 /** Orquesta operaciones de la API interna que combinan repositorio, proveedor local, notificador y sesiones. */
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+
   constructor(
     private readonly admin: AdminRepository,
     private readonly repo: AuthRepository,
@@ -42,6 +46,7 @@ export class AdminService {
     private readonly sessions: SessionRevoker,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly audit: SecurityAudit,
+    private readonly revocations: RevocationQueue,
   ) {}
 
   async createUser(input: CreateUserInput): Promise<UserCreated> {
@@ -122,7 +127,11 @@ export class AdminService {
 
   async revokeSessions(userId: string): Promise<{ revoked: number }> {
     await this.admin.getUser(userId);
-    const revoked = await this.sessions.revokeUser(userId);
+    const revoked = await this.sessions.revokeUser(userId).catch((error: unknown) => {
+      // El 409 (jwt sin Redis) no se arregla reintentando; un fallo del almacén, sí.
+      if (this.sessions.supported) void this.revocations.retryUser(userId);
+      throw error;
+    });
     this.emitRevoked(userId, revoked, 'admin');
     return { revoked };
   }
@@ -151,9 +160,18 @@ export class AdminService {
 
   private async tryRevoke(userId: string, reason: string): Promise<number | null> {
     if (!this.sessions.supported) return null;
-    const revoked = await this.sessions.revokeUser(userId);
-    this.emitRevoked(userId, revoked, reason);
-    return revoked;
+    try {
+      const revoked = await this.sessions.revokeUser(userId);
+      this.emitRevoked(userId, revoked, reason);
+      return revoked;
+    } catch (error) {
+      // La acción del administrador ya está hecha: la revocación queda en cola.
+      this.logger.error(
+        `No se pudieron revocar las sesiones (${reason}); se reintenta: ${error instanceof Error ? error.message : 'error'}`,
+      );
+      void this.revocations.retryUser(userId);
+      return null;
+    }
   }
 
   private emitRevoked(userId: string, revoked: number, reason: string): void {

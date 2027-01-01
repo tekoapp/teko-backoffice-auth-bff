@@ -34,6 +34,7 @@ import { InternalRbacController } from './admin/internal-rbac.controller.js';
 import { InternalUsersController } from './admin/internal-users.controller.js';
 import { PrismaAdminRepository } from './admin/prisma-admin.repository.js';
 import { SessionRevoker } from './admin/session-revoker.js';
+import { RevocationQueue } from './session/revocation-queue.js';
 import { AuthController } from './auth/auth.controller.js';
 import { AuthService } from './auth/auth.service.js';
 import { InternalSessionController } from './auth/internal-session.controller.js';
@@ -73,7 +74,14 @@ export interface AppModuleOptions {
 }
 
 /** Ciclo de vida de la sesión: permisos, escrituras serializadas y casos de uso. */
-const SESSION_PROVIDERS = [SessionPermissions, SessionWrites, AuthService, SessionTokenService];
+const SESSION_PROVIDERS = [
+  SessionPermissions,
+  SessionWrites,
+  AuthService,
+  SessionTokenService,
+  SessionRevoker,
+  RevocationQueue,
+];
 
 /** `/internal/*`: JWKS del emisor cacheado por jose (no se consulta a guardian en cada pedido), verificador y guard. */
 function internalApiProviders({ internalAuth }: AppConfig): Provider[] {
@@ -169,7 +177,6 @@ export class AppModule implements NestModule {
         IdentityService,
         LoginEventsService,
         ...SESSION_PROVIDERS,
-        SessionRevoker,
         AdminService,
       ],
     };

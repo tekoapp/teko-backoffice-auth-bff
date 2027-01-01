@@ -315,7 +315,7 @@ curl -s -X POST "$AUTH/session/permissions/refresh" \
 ### 10. POST /api/auth/v1/logout
 
 - **Auth:** cookie `knx_sid`. **CSRF:** sí.
-- **Efectos:** destruye la sesión en el store (con `jwt` y `REDIS_URL`, anota el `jti` en la denylist), limpia `knx_sid` y `knx_csrf`, registra `LOGOUT` y, en OIDC, revoca en el IdP el refresh token (o el access token) contra su `revocation_endpoint`; si la revocación falla o tarda más de 5 s el logout sigue. Si el proveedor es OIDC con `END_SESSION=true` y el IdP expone `end_session_endpoint`, devuelve la URL de logout del IdP (RP-initiated), con `post_logout_redirect_uri = POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
+- **Efectos:** destruye la sesión en el store (con `jwt` y `REDIS_URL`, anota el `jti` en la denylist), limpia `knx_sid` y `knx_csrf`, registra `LOGOUT` y, en OIDC, revoca en el IdP el refresh token (o el access token) contra su `revocation_endpoint`; si la revocación falla o tarda más de 5 s el logout sigue y queda en cola para reintentar. Si el proveedor es OIDC con `END_SESSION=true` y el IdP expone `end_session_endpoint`, devuelve la URL de logout del IdP (RP-initiated), con `post_logout_redirect_uri = POST_LOGOUT_REDIRECT_URI` (por defecto `${APP_BASE_URL}/auth/logged-out`).
 - **Respuestas:** `200 { endSessionUrl: string | null }`. `401` sin sesión. `403` CSRF.
 
 ```bash
@@ -583,8 +583,8 @@ HTTP/1.1 204 No Content
 
 ### 19. POST /api/auth/v1/internal/users/:id/disable
 
-- **Efecto:** `status = DISABLED` y revoca sus sesiones si la estrategia lo permite.
-- **Respuesta:** `200 { "sessionsRevoked": number | null }`. `null` si `SESSION_STRATEGY=jwt` (no hay revocación server-side; el cliente conserva la cookie hasta vencer).
+- **Efecto:** `status = DISABLED`, revoca sus sesiones si la estrategia lo permite y, en segundo plano, sus refresh tokens en el IdP (ver [revocación en el IdP](configuracion.md#revocación-en-el-idp)).
+- **Respuesta:** `200 { "sessionsRevoked": number | null }`. `null` con `SESSION_STRATEGY=jwt` sin Redis (el cliente conserva la cookie hasta vencer) o si el almacén de sesiones falló (el borrado queda en cola y se reintenta).
 
 ```bash
 curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/disable" -H "Authorization: Bearer $SERVICE_TOKEN"
@@ -616,7 +616,7 @@ HTTP/1.1 204 No Content
 | `provider`       | string  | no        | ≤ 32.                                 |
 
 - **Efecto:** emite token de reset de un solo uso (TTL `RESET_TOKEN_TTL_MINUTES`, guardado como SHA-256) y lo entrega por el `Notifier`.
-- **Respuestas:** `200 { expiresAt, sessionsRevoked }` (`sessionsRevoked` es `null` con `jwt`).
+- **Respuestas:** `200 { expiresAt, sessionsRevoked }` (`sessionsRevoked` es `null` en los mismos casos que `disable`).
   - `404` `Usuario no encontrado`; `422` `El usuario no tiene email`; `409` `El usuario está deshabilitado`; `404` `Proveedor local no encontrado`.
 
 ```bash
@@ -630,8 +630,8 @@ curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/force
 
 ### 22. POST /api/auth/v1/internal/users/:id/sessions/revoke
 
-- **Efecto:** borra del store Redis las sesiones del usuario usando el índice `knx:usess:<userId>` (set de sids con TTL = `SESSION_ABSOLUTE_TTL_SECONDS`), O(sesiones del usuario). Durante `SESSION_ABSOLUTE_TTL_SECONDS` tras el primer arranque con el índice (marca `knx:usess-since`) complementa con `SCAN knx:sess:*` para las sesiones creadas antes; después deja de escanear.
-- **Respuesta:** `200 { "revoked": number }`. `409` `La estrategia de sesión jwt no permite revocar sesiones del lado servidor; usar SESSION_STRATEGY=redis`. `404` usuario.
+- **Efecto:** borra del store Redis las sesiones del usuario usando el índice `knx:usess:<userId>` (set de sids con TTL = `SESSION_ABSOLUTE_TTL_SECONDS`), O(sesiones del usuario). Durante `SESSION_ABSOLUTE_TTL_SECONDS` tras el primer arranque con el índice (marca `knx:usess-since`) complementa con `SCAN knx:sess:*` para las sesiones creadas antes; después deja de escanear. Con `jwt` y `REDIS_URL` anota cada `jti` en la denylist (`knx:sess:deny:<jti>`). En ambos casos revoca en el IdP el refresh token de cada sesión.
+- **Respuesta:** `200 { "revoked": number }`. `409` `La estrategia de sesión jwt sin Redis no permite revocar sesiones del lado servidor; definir REDIS_URL o usar SESSION_STRATEGY=redis`. `404` usuario.
 
 ```bash
 curl -s -X POST "$AUTH/internal/users/0195f3c2-8a1e-7d4b-9c2a-5e6f7a8b9c0d/sessions/revoke" -H "Authorization: Bearer $SERVICE_TOKEN"

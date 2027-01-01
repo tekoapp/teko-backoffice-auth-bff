@@ -385,7 +385,7 @@ Se emiten por `SecurityAudit` (`src/audit/security-audit.service.ts`) al outbox;
 | `LOGIN_LOCKED`                                  | `denied`  | `detail.phase=just-locked` (este intento agotó los reintentos) o `while-locked` (intento con la cuenta bloqueada)                                                                                                                                                                                                                                                                                                                              |
 | `LOGOUT`                                        | `success` | `POST /logout`                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `SESSION_EXPIRED`                               | `failure` | Falla del refresh de tokens OIDC (la sesión se destruye)                                                                                                                                                                                                                                                                                                                                                                                       |
-| `SESSION_REVOKED`                               | `success` | API interna: revocar sesiones, deshabilitar usuario o reset forzado con revocación (`detail.reason`, `detail.count`)                                                                                                                                                                                                                                                                                                                           |
+| `SESSION_REVOKED`                               | `success` | API interna: revocar sesiones, deshabilitar usuario o reset forzado con revocación (`detail.reason`, `detail.count`). `failure`: revocación descartada tras agotar los reintentos                                                                                                                                                                                                                                                              |
 | `PASSWORD_RESET_REQUESTED`                      | `success` | `POST /password/forgot` de un usuario que existe (la respuesta HTTP sigue sin revelarlo) o reset forzado por admin                                                                                                                                                                                                                                                                                                                             |
 | `PASSWORD_RESET_COMPLETED` / `PASSWORD_CHANGED` | `success` | `POST /password/reset` aplicado                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `IDENTITY_LINKED`                               | `success` | Vínculo por email verificado de una identidad OIDC a un usuario existente                                                                                                                                                                                                                                                                                                                                                                      |
@@ -406,6 +406,25 @@ Si Postgres no responde se reintenta con espera exponencial (1 s hasta 5 min, 30
 del evento (UUIDv7) es la clave de idempotencia y conserva el instante del hecho. El outbox vive en Redis
 (`knx:login-outbox`); sin Redis, en memoria del proceso (no sobrevive a un reinicio), y la durabilidad en Redis depende
 de su persistencia. Lo que agota los intentos queda en `knx:login-outbox:dead` (7 días) y en un log de error.
+
+#### Revocación en el IdP
+
+Deshabilitar un usuario, revocar sus sesiones (también vía `force-reset`) y el logout revocan en el IdP el refresh
+token de cada sesión (o, sin él, el access token) con el `revocation_endpoint` (RFC 7009) y el mismo cliente OAuth del
+proveedor (`AUTH_<ID>_CLIENT_ID`): no requiere otro cliente, scope ni variable. En guardian, revocar el refresh token
+cierra la sesión del grant y sus access tokens dejan de valer ante guardian; un servidor de recursos que solo valida
+la firma los acepta hasta su `exp`.
+
+La revocación no bloquea la acción: pasa por un outbox (`knx:revoke-outbox`, mismos reintentos que `login_event`). Al
+agotar los intentos queda en `knx:revoke-outbox:dead` (7 días, sin el token), con un log de error y el evento
+`SESSION_REVOKED` con resultado `failure`. Los contadores de entregas y fallos van en cada línea de log.
+
+**Re-login.** No hay opción de sesión única: un login nuevo reemplaza solo la sesión del navegador que lo hace; las de
+otros dispositivos siguen vigentes y no se revoca nada en el IdP (en algunos proveedores revocar el token anterior
+anularía también el nuevo).
+
+**Límite.** Solo se puede revocar lo que auth-bff guarda: el token de una sesión ya vencida en Redis no se conserva.
+El corte de todos los tokens del usuario en guardian (otras aplicaciones) es deshabilitarlo en guardian.
 
 **Cupos por ruta.** Además del límite por minuto, login local y OIDC (60 cada 15 min por IP), reset de contraseña (15
 cada 15 min), `/refresh` (30 por minuto y sesión) y `/session/permissions/refresh` (15 por minuto y sesión) se cuentan

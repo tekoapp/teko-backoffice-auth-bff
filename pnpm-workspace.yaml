@@ -11,5 +11,7 @@ minimumReleaseAgeExclude:
   - '@konnectere/*'
   - '@tekoapp/*'
 overrides:
+  # GHSA de minimatch < 11.0.25 (alerta de Dependabot).
+  minimatch@>=11.0.0 <11.0.25: ^11.0.25
   mysql2: '>=3.25.0 <4'
   effect: '>=3.22.1 <4'

@@ -1,6 +1,6 @@
 {
   "name": "teko-backoffice-auth-bff",
-  "version": "1.0.0-beta.4",
+  "version": "1.0.0-beta.5",
   "private": true,
   "description": "teko-backoffice: BFF de autenticación OIDC con sesión en Redis y cookie httpOnly",
   "license": "SEE LICENSE IN LICENSE",

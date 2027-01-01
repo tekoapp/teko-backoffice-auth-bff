@@ -1,3 +1,9 @@
+## [1.0.0-beta.5](https://github.com/tekoapp/teko-backoffice-auth-bff/compare/v1.0.0-beta.4...v1.0.0-beta.5) (2027-01-01)
+
+### Bug Fixes
+
+* **deps:** actualizar minimatch a una versión sin la alerta de Dependabot ([#10](https://github.com/tekoapp/teko-backoffice-auth-bff/issues/10)) ([bcdb8e5](https://github.com/tekoapp/teko-backoffice-auth-bff/commit/bcdb8e5e9d7d8efd1055c54b0ede384f90e7f72b))
+
 ## [1.0.0-beta.4](https://github.com/tekoapp/teko-backoffice-auth-bff/compare/v1.0.0-beta.3...v1.0.0-beta.4) (2027-01-01)
 
 ### Bug Fixes

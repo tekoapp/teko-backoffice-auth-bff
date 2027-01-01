@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { REDIS_CLIENT, SESSION_KEY_PREFIX, SESSION_OPTIONS } from '@konnectere/bff-kit';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
+import { idpTokenOf, type IdpToken, RevocationQueue } from '../session/revocation-queue.js';
 
 /** Subconjunto de ioredis necesario para localizar y borrar sesiones. */
 export interface ScannableRedis {
@@ -25,9 +26,13 @@ export const USER_INDEX_PREFIX = 'knx:usess:';
 /** Marca (epoch ms) de cuándo se empezó a indexar: antes de ella pudo haber sesiones sin índice. */
 export const INDEX_SINCE_KEY = 'knx:usess-since';
 
+/** Token del IdP de una sesión `jwt` (la sesión vive en la cookie): `knx:usess-tok:<sid>`. */
+export const JWT_TOKEN_PREFIX = 'knx:usess-tok:';
+
 /**
- * Revoca todas las sesiones de un usuario. Sólo es posible con `SESSION_STRATEGY=redis`: con `jwt` la sesión vive
- * en la cookie del cliente y no hay forma de invalidarla del lado servidor (ADR 0004) -> 409.
+ * Revoca todas las sesiones de un usuario y, en el IdP, sus refresh tokens. Con `SESSION_STRATEGY=redis` borra las
+ * sesiones; con `jwt` y Redis anota cada `jti` en la denylist del kit. Con `jwt` sin Redis no hay forma de
+ * invalidarlas del lado servidor (ADR 0004) -> 409.
  */
 @Injectable()
 export class SessionRevoker implements OnModuleInit {
@@ -40,12 +45,14 @@ export class SessionRevoker implements OnModuleInit {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Optional() @Inject(REDIS_CLIENT) private readonly redis?: Partial<ScannableRedis>,
     @Optional() @Inject(SESSION_OPTIONS) options?: { keyPrefix?: string },
+    @Optional() private readonly queue?: RevocationQueue,
   ) {
     this.prefix = options?.keyPrefix ?? SESSION_KEY_PREFIX;
   }
 
   get supported(): boolean {
-    return this.config.session.strategy === 'redis' && typeof this.redis?.scan === 'function';
+    const method = this.config.session.strategy === 'redis' ? 'scan' : 'sadd';
+    return typeof this.redis?.[method] === 'function';
   }
 
   /**
@@ -53,7 +60,9 @@ export class SessionRevoker implements OnModuleInit {
    * indexadas pero expiran como máximo a los `absoluteTtlSeconds`: hasta entonces `revokeUser` complementa con SCAN.
    */
   async onModuleInit(): Promise<void> {
-    if (!this.supported) return;
+    this.queue?.onUserRevocation((userId) => this.revokeUser(userId));
+    // Con jwt el índice nace con la denylist: no hay sesiones previas que escanear.
+    if (!this.supported || this.config.session.strategy !== 'redis') return;
     const redis = this.redis as ScannableRedis;
     try {
       await redis.set(INDEX_SINCE_KEY, String(Date.now()), 'NX');
@@ -69,30 +78,35 @@ export class SessionRevoker implements OnModuleInit {
   }
 
   /** Registra la sesión en el índice del usuario (no-op con la estrategia jwt). El TTL del set cubre la vida máxima. */
-  async track(userId: string, sid: string): Promise<void> {
+  async track(userId: string, sid: string, session?: unknown): Promise<void> {
     if (!this.supported) return;
     const redis = this.redis as ScannableRedis;
     const key = `${USER_INDEX_PREFIX}${userId}`;
+    const ttl = this.config.session.absoluteTtlSeconds;
     await redis.sadd(key, sid);
-    await redis.expire(key, this.config.session.absoluteTtlSeconds);
+    await redis.expire(key, ttl);
+    const token = this.config.session.strategy === 'jwt' ? idpTokenOf(session) : null;
+    if (token) await redis.set(`${JWT_TOKEN_PREFIX}${sid}`, JSON.stringify(token), 'EX', ttl);
   }
 
   /** Devuelve la cantidad de sesiones borradas. */
   async revokeUser(userId: string): Promise<number> {
     if (!this.supported) {
       throw new ConflictException(
-        'La estrategia de sesión jwt no permite revocar sesiones del lado servidor; usar SESSION_STRATEGY=redis',
+        'La estrategia de sesión jwt sin Redis no permite revocar sesiones del lado servidor; definir REDIS_URL o usar SESSION_STRATEGY=redis',
       );
     }
     const redis = this.redis as ScannableRedis;
     const indexKey = `${USER_INDEX_PREFIX}${userId}`;
     const sids = await redis.smembers(indexKey);
+    if (this.config.session.strategy === 'jwt') return this.denyJwt(sids, indexKey);
     const keys = new Set(sids.map((sid) => `${this.prefix}${sid}`));
     let revoked = 0;
     for (const key of keys) {
       const raw = await redis.get(key);
       if (!raw) continue;
       await redis.del(key);
+      this.revokeAtIdp(parseSession(raw));
       revoked += 1;
     }
     await redis.del(indexKey);
@@ -100,6 +114,31 @@ export class SessionRevoker implements OnModuleInit {
       revoked += await this.revokeLegacy(userId, keys);
     }
     return revoked;
+  }
+
+  /** Deniega el `jti` de cada sesión `jwt` con la clave que consulta el store del kit (también en otros BFF). */
+  private async denyJwt(sids: string[], indexKey: string): Promise<number> {
+    const redis = this.redis as ScannableRedis;
+    let revoked = 0;
+    for (const sid of sids) {
+      const denyKey = `${this.prefix}deny:${sid}`;
+      // Ya denegada por un logout: ese logout ya revocó su token.
+      if (await redis.get(denyKey)) continue;
+      await redis.set(denyKey, '1', 'EX', this.config.session.absoluteTtlSeconds);
+      const tokenKey = `${JWT_TOKEN_PREFIX}${sid}`;
+      const raw = await redis.get(tokenKey);
+      if (raw) void this.queue?.revokeToken(JSON.parse(raw) as IdpToken & { userId: string });
+      await redis.del(tokenKey);
+      revoked += 1;
+    }
+    await redis.del(indexKey);
+    return revoked;
+  }
+
+  /** No bloquea: la cola hace el primer intento en segundo plano y reintenta. */
+  private revokeAtIdp(session: unknown): void {
+    const token = idpTokenOf(session);
+    if (token) void this.queue?.revokeToken(token);
   }
 
   /** Compatibilidad: sesiones anteriores al índice (SCAN completo, sólo durante la ventana de transición). */
@@ -114,8 +153,10 @@ export class SessionRevoker implements OnModuleInit {
         if (already.has(key)) continue;
         const raw = await redis.get(key);
         if (!raw) continue;
-        if (ownedBy(raw, userId)) {
+        const session = parseSession(raw);
+        if (session?.['userId'] === userId) {
           await redis.del(key);
+          this.revokeAtIdp(session);
           revoked += 1;
         }
       }
@@ -124,15 +165,13 @@ export class SessionRevoker implements OnModuleInit {
   }
 }
 
-function ownedBy(raw: string, userId: string): boolean {
+function parseSession(raw: string): Record<string, unknown> | null {
   try {
     const session: unknown = JSON.parse(raw);
-    return (
-      typeof session === 'object' &&
-      session !== null &&
-      (session as { userId?: unknown }).userId === userId
-    );
+    return typeof session === 'object' && session !== null
+      ? (session as Record<string, unknown>)
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }

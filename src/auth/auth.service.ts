@@ -10,6 +10,7 @@ import { resolveReturnTo } from '../common/return-to.js';
 import { APP_CONFIG, type AppConfig } from '../config/app-config.js';
 import { SecurityAudit } from '../audit/security-audit.service.js';
 import { SessionRevoker } from '../admin/session-revoker.js';
+import { idpTokenOf, RevocationQueue } from '../session/revocation-queue.js';
 import { LoginEventsService, type RequestMeta } from '../events/login-events.service.js';
 import { InvalidCredentialsError } from '../providers/local.provider.js';
 import { ProviderRegistry } from '../providers/provider.registry.js';
@@ -62,16 +63,6 @@ function idpErrorCode(error: string): LoginErrorCode {
   return 'login_failed';
 }
 
-const REVOKE_TIMEOUT_MS = 5000;
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('timeout')), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -88,6 +79,7 @@ export class AuthService {
     private readonly securityEvents: SecurityEvents,
     private readonly audit: SecurityAudit,
     private readonly writes: SessionWrites,
+    private readonly revocations: RevocationQueue,
   ) {}
 
   /** TTL de sesión vigente: la inactividad máxima de admin-bff (si está) acotada por el TTL absoluto. */
@@ -199,7 +191,7 @@ export class AuthService {
       },
     });
     const handle = await this.store.rotate(previousSid, data);
-    await this.revoker.track(user.id, handle.sid);
+    await this.revoker.track(user.id, handle.session.sid, handle.session);
     this.recordOidcLogin(user.id, { providerId, config: provider.config, result }, meta);
     return { handle, session: toPublicSession(handle.session), returnTo: state.returnTo };
   }
@@ -282,7 +274,7 @@ export class AuthService {
       tokens: { accessToken: '', accessTokenExpiresAt: 0 },
     });
     const handle = await this.store.rotate(previousSid, data);
-    await this.revoker.track(user.id, handle.sid);
+    await this.revoker.track(user.id, handle.session.sid);
     this.events.record({ subject: user.id, type: 'LOGIN', provider: id, method: 'local', ...meta });
     this.securityEvents.afterLogin(user.id, user.email ?? undefined, meta);
     return { handle, session: toPublicSession(handle.session), returnTo };
@@ -364,7 +356,9 @@ export class AuthService {
       ...meta,
     });
     if (session.authMethod !== 'oidc') return null;
-    await this.revokeAtIdp(session);
+    // Primer intento inmediato; si el IdP falla queda en cola y el logout sigue.
+    const token = idpTokenOf(session);
+    if (token) await this.revocations.revokeToken(token);
     try {
       const provider = this.registry.oidc(session.provider);
       if (!provider.config.endSession) return null;
@@ -378,24 +372,6 @@ export class AuthService {
         `No se pudo armar endSessionUrl: ${error instanceof Error ? error.message : 'error'}`,
       );
       return null;
-    }
-  }
-
-  /** Revoca en el IdP el refresh token (o, sin él, el access token). Best-effort: el logout local ya está hecho. */
-  private async revokeAtIdp(session: AuthSession): Promise<void> {
-    const { refreshToken, accessToken } = session.tokens;
-    const token = refreshToken ?? accessToken;
-    if (!token) return;
-    try {
-      const { port } = this.registry.oidc(session.provider);
-      await withTimeout(
-        port.revoke(token, refreshToken ? 'refresh_token' : 'access_token'),
-        REVOKE_TIMEOUT_MS,
-      );
-    } catch (error) {
-      this.logger.warn(
-        `No se pudo revocar el token en ${session.provider}: ${error instanceof Error ? error.message : 'error'}`,
-      );
     }
   }
 
